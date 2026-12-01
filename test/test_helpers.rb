@@ -234,7 +234,14 @@ def mock_downloads
     inhalt = File.read(File.join(Dir.pwd, "test", "data", file))
     m = flexmock("open-uri")
     if defined?(@plugin)
-      @plugin.should_receive(:fetch_with_http).and_return(inhalt)
+      # `.by_default`, damit ein Test eine genauere Erwartung setzen kann.
+      # Ohne das gewinnt dieser Allesfaenger: flexmock nimmt bei mehreren
+      # passenden Erwartungen die **zuerst** erklaerte, und die steht hier
+      # im setup - eine spaetere mit `.with(adresse)` kam nie zum Zug, und
+      # `define_singleton_method` auch nicht, weil der Partial Mock ueber
+      # ein vorangestelltes Modul laeuft und damit vor der Singleton-Methode
+      # greift.
+      @plugin.should_receive(:fetch_with_http).and_return(inhalt).by_default
     end
     m.should_receive(:open).with(url).and_return(inhalt)
     stub_request(:any, url).to_return(body: inhalt)

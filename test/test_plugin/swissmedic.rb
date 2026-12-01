@@ -163,6 +163,38 @@ module ODDB
       assert File.exist?(@target), "#{@target} was not saved"
     end
 
+    # URI.open gibt den xlsx als **UTF-8 markierten** String zurueck, und
+    # String#size zaehlt dort Zeichen: derselbe Inhalt war am 01.12.2026
+    # "3115699 gross" und 3231757 Bytes lang. Verglichen wurde das mit
+    # File.size, also Zeichen gegen Bytes - der Vergleich sagte immer
+    # "unterschiedlich". Dazu haengte der Code ein "\n" an die Datei.
+    def test_get_latest_file_writes_the_bytes_unchanged
+      bytes = File.binread(@test_packages)
+      # Genau wie in Produktion: ein als UTF-8 markierter String mit
+      # Binaerinhalt.
+      @plugin.should_receive(:fetch_with_http)
+        .with(ODDB::SwissmedicPlugin.get_packages_url)
+        .and_return(bytes.dup.force_encoding("UTF-8"))
+      ziel = @plugin.get_latest_file("Packungen")
+      assert_equal(bytes.bytesize, File.size(ziel),
+        "kein angehaengtes Byte und keine Umkodierung")
+      assert_equal(bytes, File.binread(ziel), "die Bytes muessen identisch sein")
+    end
+
+    # Gleicher Inhalt heisst "nichts zu tun". Mit dem Zeichen-gegen-Bytes-
+    # Vergleich war das unerreichbar: der erste Lauf des Tages lud und
+    # schrieb stets neu.
+    def test_get_latest_file_sees_identical_content_as_unchanged
+      bytes = File.binread(@test_packages)
+      File.binwrite(@latest, bytes)
+      @plugin.should_receive(:fetch_with_http)
+        .with(ODDB::SwissmedicPlugin.get_packages_url)
+        .and_return(bytes.dup.force_encoding("UTF-8"))
+      assert_nil(@plugin.get_latest_file("Packungen"),
+        "unveraenderter Inhalt darf kein neues Ziel schreiben")
+      refute(File.exist?(@target), "#{@target} haette nicht entstehen duerfen")
+    end
+
     def test_update_company__create
       # 15219	1	Zymafluor 0.25 mg, Tabletten	MEDA Pharma GmbH	Synthetika human	13.05.1.	A01AA01	15.06.50	15.06.50	31.12.17	068	400	Tablette(n)	C	C	C	fluoridum	fluoridum 0.25 mg ut natrii fluoridum, aromatica, excipiens pro compresso.		Kariesprophylaxe
       row = @workbook.rows.find { |x| /Zymafluor/.match x[2] }

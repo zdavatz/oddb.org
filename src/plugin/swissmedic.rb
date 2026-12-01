@@ -661,16 +661,25 @@ module ODDB
       if File.exist? latest_name
         File.read latest_name
       end
-      download = fetch_with_http(index_url)
-      if download[-1] != "\n"
-        download << "\n"
-      end
-      if !File.exist?(latest_name) or download.size != File.size(latest_name)
-        File.open(target, "w") { |fh|
-          fh.write(download)
-          fh.close
-        }
-        msg = "updated download.size is #{download.size} -> #{target} #{File.size(target)}"
+      # `.b` ist nicht Kosmetik. `URI.open` gibt den xlsx als **UTF-8
+      # markierten** String zurueck, und `String#size` zaehlt dort Zeichen:
+      # derselbe Inhalt war am 01.12.2026 "3115699 gross" und 3231757 Bytes
+      # lang. Verglichen wurde das mit `File.size`, also Zeichen gegen
+      # Bytes - der Vergleich sagte deshalb **immer** "unterschiedlich", der
+      # erste Lauf des Tages lud und schrieb stets neu, und ein "keine
+      # Aenderung" konnte an dieser Stelle nie entstehen. Dass der Bericht
+      # trotzdem korrekt "no change" meldet, verdankt sich dem
+      # nachgelagerten Inhaltsvergleich in SwissmedicDiff.
+      download = fetch_with_http(index_url).b
+      # Hier wurde bis zum 01.12.2026 ein "\n" an die Datei gehaengt. Ein
+      # Zip vertraegt Anhaengsel hinter dem zentralen Verzeichnis, also ist
+      # es nie aufgefallen - in einer xlsx hat es trotzdem nichts zu
+      # suchen, und es verfaelschte jeden Groessenvergleich um ein Byte.
+      # Der erste Lauf nach dieser Aenderung sieht deshalb einmal eine
+      # Abweichung und parst neu; danach stimmen die Zahlen.
+      if !File.exist?(latest_name) or download.bytesize != File.size(latest_name)
+        File.binwrite(target, download)
+        msg = "updated download is #{download.bytesize} bytes -> #{target} #{File.size(target)}"
         msg += "#{target} now #{File.size(target)} bytes != #{latest_name} #{File.size(latest_name)}" if File.exist?(latest_name)
         LogFile.debug(msg)
         target
