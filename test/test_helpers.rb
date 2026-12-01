@@ -210,9 +210,23 @@ module ODDB
 end
 include WebMock::API
 
+require "util/swissmedic_lists"
+
 def mock_downloads
   WebMock.enable!
-  {"https://www.swissmedic.ch/swissmedic/de/home/services/listen_neu.html" => "html/listen_neu.html",
+  # Swissmedic hat seine Website am 01.12.2026 umgebaut: die alte
+  # Uebersicht listen_neu.html antwortet 404, die Downloads liegen jetzt
+  # unter /dam/jcr:<uuid>/<name>.<hash>.xlsx. ODDB::SwissmedicLists sucht
+  # sie auf der neuen Seite; die Fixture ist der Abzug vom 01.12.2026.
+  # forget, damit eine Seite aus einem frueheren Lauf nicht haengen bleibt.
+  ODDB::SwissmedicLists.forget if defined?(ODDB::SwissmedicLists)
+  # Die Adresse der Fixture-Datei entscheidet, welche xlsx-Adressen der
+  # Resolver zurueckgibt - deshalb ein Muster auf /dam/jcr: statt vier
+  # festgeschriebener Adressen mit ihren Hashes.
+  stub_request(:any, /https:\/\/www\.swissmedic\.ch\/dam\/jcr:.*\.xlsx/)
+    .to_return(body: File.read(File.join(Dir.pwd, "test", "data", "xlsx/Erweiterte_Arzneimittelliste_HAM_31012019.xlsx")))
+  {ODDB::SwissmedicLists::BASE_URL + ODDB::SwissmedicLists::HUMAN => "html/verzeichnisse-humanarzneimittel.html",
+    "https://www.swissmedic.ch/swissmedic/de/home/services/listen_neu.html" => "html/listen_neu.html",
     "https://www.swissmedic.ch/dam/swissmedic/de/dokumente/internetlisten/erweiterte_ham.xlsx.download.xlsx/Erweiterte_Arzneimittelliste%20HAM_31012019.xlsx" =>
       "xlsx/Erweiterte_Arzneimittelliste_HAM_31012019.xlsx",
     "https://www.swissmedic.ch/dam/swissmedic/de/dokumente/internetlisten/zugelassene_packungen_human.xlsx.download.xlsx/zugelassene_packungen_ham.xlsx" => "xlsx/Erweiterte_Arzneimittelliste_HAM_31012019.xlsx",

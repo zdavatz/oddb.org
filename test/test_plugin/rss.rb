@@ -199,24 +199,26 @@ module ODDB
       example_dir = File.join(ODDB::TEST_DATA_DIR, "html/swissmedic")
       @hpc_example_url = "https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/health-professional-communication--hpc-/dhpc-dantrolen-ivinjektionsloesung.html"
       @recall_example_url = "https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/health-professional-communication--hpc-/dhpc-dantrolen-ivinjektionsloesung.html"
+      # Bis zum 01.12.2026 wurden hier drei Seiten je Sprache und Typ
+      # nachgestellt: die Adresse der AEM-Teaserliste trug die Seitenzahl
+      # (`paging-1.html?pageIndex=1`), der Test ersetzte die "1" wie der
+      # Code selbst, und Seite 3 war `page-empty.html` als Abbruch. Mit dem
+      # Swissmedic-Umbau ist dieser Endpunkt weg, `swissmedic_entries_of`
+      # holt genau eine Seite je Sprache, und die neuen Adressen enthalten
+      # keine "1" - die drei Durchgaenge haetten dieselbe Adresse dreimal
+      # gestubt, mit der leeren Seite als letztem Gewinner.
+      #
+      # Die Fixtures bleiben: sie sind der Abzug der alten Teaserliste und
+      # pruefen weiter, dass `detail_info` und die Zeilen-Erkennung
+      # funktionieren. Was sie **nicht** mehr pruefen, ist das Blaettern -
+      # das gibt es nicht mehr zu pruefen.
       ODDB::RssPlugin::RSS_URLS.each do |lang, lang_cont|
         [:hpc, :recall].each do |rss_type|
-          [1, 2, 3].each do |index|
-            #            https://www.swissmedic.ch/dam/swissmedic/de/dokumente/listen/swissmedic/de/home/humanarzneimittel/qualitaetsmaengel-und-chargenrueckrufe/chargenrueckrufe/_jcr_content/par/teaserlist.content.paging-1.html?pageIndex=1
-            file_url = lang_cont[rss_type][:index].gsub("1", index.to_s)
-            if index == 1
-              url = ((rss_type == :hpc) ? @first_hpc[:link] : @first_recall[:link])
-              @plugin.should_receive(:fetch_with_http).with(url).and_return(File.read(File.join(example_dir, File.basename(url))))
-            end
-            example_file = File.join(example_dir, (index == 3) ? "page-empty.html" : "page-#{rss_type}-1.html")
-            if File.exist?(example_file) && File.size(example_file) > 1024
-              # puts "Added #{example_file}"
-            else
-              puts "Should call\nwget '#{file_url}' -O #{example_file}"
-              assert(File.exist?(example_file))
-            end
-            @plugin.should_receive(:fetch_with_http).with(file_url).and_return(File.read(example_file))
-          end
+          url = ((rss_type == :hpc) ? @first_hpc[:link] : @first_recall[:link])
+          @plugin.should_receive(:fetch_with_http).with(url).and_return(File.read(File.join(example_dir, File.basename(url))))
+          example_file = File.join(example_dir, "page-#{rss_type}-1.html")
+          assert(File.exist?(example_file), "Fixture fehlt: #{example_file}")
+          @plugin.should_receive(:fetch_with_http).with(lang_cont[rss_type][:index]).and_return(File.read(example_file))
         end
       end
       @plugin.should_receive(:fetch_with_http).and_return("")

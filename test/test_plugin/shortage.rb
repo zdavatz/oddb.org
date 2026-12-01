@@ -133,11 +133,18 @@ module ODDB
       @package_deleted_in_short = add_mock_package("package_deleted_in_short", TestGtinNoShortage)
       @package_new_in_short = add_mock_package("package_never_in_short", TestGtinShortage)
       @app.should_receive(:active_packages).and_return([@package_never_in_short, @package_deleted_in_short, @package_new_in_short]).by_default
+      # Die Adresse der Art.-11-Liste ist seit dem Swissmedic-Umbau vom
+      # 01.12.2026 keine Konstante mehr: sie wird von der Uebersichtsseite
+      # gelesen, weil /dam/jcr:<uuid>/<name>.<hash>.xlsx einen Inhalts-Hash
+      # traegt. Hier wird der Resolver gestubt - dass er den richtigen
+      # Verweis findet, prueft test_plugin/swissmedic_xlsx.rb gegen die
+      # Fixture html/verzeichnisse-humanarzneimittel.html.
+      @nomarketing_url = "https://www.swissmedic.ch/dam/jcr:testknoten/liste-meldungen-11-vam_de_fr.0123456789abcdef.xlsx"
+      flexmock(ODDB::SwissmedicLists).should_receive(:download_url)
+        .with(ODDB::SwissmedicLists::ART11_VAM).and_return(@nomarketing_url)
       @agent = flexmock("agent", Mechanize.new)
       @agent.should_receive(:get).with(ShortagePlugin::SOURCE_URI).and_return(@json_drugshortage)
-      @agent.should_receive(:get).with(ShortagePlugin::NoMarketingSource).and_return(@html_nomarketing)
-      @agent.should_receive(:get).with("https://www.swissmedic.ch/arzneimittel/00156/00221/00225/index.html" +
-                                       "?lang=de&download=NHzLpZeg7t,lnp6I0NTU042l2Z6ln1acy4Zn4Z2qZpnO2Yuq2Z6gpJCDdX57e2ym162epYbg2c_JjKbNoKSn6A--").and_return(@xlxs_nomarketing)
+      @agent.should_receive(:get).with(@nomarketing_url).and_return(@html_nomarketing)
       @pack_62294_001 = add_mock_package("pack_62294_001", "7680622940010", false)
       @pack_62294_007 = add_mock_package("pack_62294_007", "7680622940070", false)
       @pack_62294_007.should_receive(:atc_class).and_return(nil)
@@ -150,7 +157,7 @@ module ODDB
       # is self-contained (the signature value is irrelevant — fetch is mocked).
       flexmock(ODDB.config, drugshortage_hmac_secret: "test-hmac-secret")
       @latest.should_receive(:fetch_with_http).with(ODDB::ShortagePlugin::SOURCE_URI, Hash).and_return(File.read(@drugshortage_name)).by_default
-      @latest.should_receive(:fetch_with_http).with(ODDB::ShortagePlugin::NoMarketingSource, {}).and_return(File.read(@nomarketing_xlsx_name)).by_default
+      @latest.should_receive(:fetch_with_http).with(@nomarketing_url, {}).and_return(File.read(@nomarketing_xlsx_name)).by_default
     end
 
     def expected_test_result
@@ -159,7 +166,7 @@ module ODDB
 Found             2 shortages in https://www.drugshortage.ch/api/api_engpaesse.php
 Deleted           2 shortages
 Changed           2 shortages
-Found             2 nomarketings packages for
+Found             2 nomarketings packages for #{@nomarketing_url}
 Deleted           3 nomarketings
 Changed           2 nomarketings
 Nr. IKSNR         1 not in oddb.org database
@@ -169,11 +176,11 @@ Nomarketing changes:
 7680622940010;atc;pack_mock nodelivery_since: nodelivery_since => 2017-06-01
               nomarketing_date: nomarketing_date => 2018-02-09
               nomarketing_since: nomarketing_since =>
-              nomarketing_link: nomarketing_link =>
+              nomarketing_link: nomarketing_link => #{@nomarketing_url}
 7680622940070;atc;pack_mock nodelivery_since: nodelivery_since => 2017-06-01
               nomarketing_date: nomarketing_date => 2018-02-09
               nomarketing_since: nomarketing_since =>
-              nomarketing_link: nomarketing_link =>
+              nomarketing_link: nomarketing_link => #{@nomarketing_url}
 
 Nomarketing deletions:
 7680490590777;atc;name
@@ -286,9 +293,7 @@ DrugShortag deletions:
     def test_run_with_changed_content
       @agent = flexmock("agent", Mechanize.new)
       @agent.should_receive(:get).with(ShortagePlugin::SOURCE_URI).and_return(@json_drugshortage)
-      @agent.should_receive(:get).with(ShortagePlugin::NoMarketingSource).and_return(@html_nomarketing)
-      @agent.should_receive(:get).with("https://www.swissmedic.ch/arzneimittel/00156/00221/00225/index.html" +
-                                       "?lang=de&download=NHzLpZeg7t,lnp6I0NTU042l2Z6ln1acy4Zn4Z2qZpnO2Yuq2Z6gpJCDdX57e2ym162epYbg2c_JjKbNoKSn6A--").and_return(@xlxs_nomarketing)
+      @agent.should_receive(:get).with(@nomarketing_url).and_return(@html_nomarketing)
       FileUtils.makedirs(File.dirname(@plugin.latest_shortage)) unless File.exist?(File.dirname(@plugin.latest_shortage))
       FileUtils.makedirs(File.dirname(@plugin.latest_nomarketing)) unless File.exist?(File.dirname(@plugin.latest_nomarketing))
       FileUtils.cp(@drugshortage_name, @plugin.latest_shortage)
@@ -297,7 +302,7 @@ DrugShortag deletions:
       Plugin.next_day
       FileUtils.cp(@drugshortage_changed_name, @plugin.latest_shortage.sub("latest", @@today.strftime("%Y.%m.%d")), verbose: true)
       @latest.should_receive(:fetch_with_http).with(ODDB::ShortagePlugin::SOURCE_URI, Hash).and_return(File.read(@drugshortage_changed_name))
-      @latest.should_receive(:fetch_with_http).with(ODDB::ShortagePlugin::NoMarketingSource, {}).and_return(File.read(@nomarketing_xlsx_name))
+      @latest.should_receive(:fetch_with_http).with(@nomarketing_url, {}).and_return(File.read(@nomarketing_xlsx_name))
       @plugin.update(@agent)
       result = @plugin.report
       assert_equal(false, result.empty?)

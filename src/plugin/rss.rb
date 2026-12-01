@@ -15,45 +15,28 @@ require "mechanize"
 
 module ODDB
   class RssPlugin < Plugin
-    RSS_URLS = {
-      de: {
-        hpc: {
-          # we use https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/health-professional-communication--hpc-/_jcr_content/par/teaserlist.content.paging-1.html?pageIndex=1
-          human: "https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/health-professional-communication--hpc-.html"
-        },
-        recall: {
-          human: "https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/qualitaetsmaengel-und-chargenrueckrufe/chargenrueckrufe.html"
-        }
-      },
-      fr: {
-        hpc: {
-          human: "https://www.swissmedic.ch/swissmedic/fr/home/medicaments-a-usage-humain/surveillance-du-marche/health-professional-communication--hpc-.html"
-        },
-        recall: {
-          human: "https://www.swissmedic.ch/swissmedic/fr/home/medicaments-a-usage-humain/surveillance-du-marche/qualitaetsmaengel-und-chargenrueckrufe/retraits-de-lots.html"
-        }
-      },
-      it: {
-        hpc: {
-          human: "https://www.swissmedic.ch/swissmedic/it/home/medicamenti-per-uso-umano/sorveglianza-del-mercato/health-professional-communication--hpc-.html"
-        },
-        recall: {
-          human: "https://www.swissmedic.ch/swissmedic/it/home/medicamenti-per-uso-umano/sorveglianza-del-mercato/qualitaetsmaengel-und-chargenrueckrufe/ritiri-delle-partite.html"
-        }
-      },
-      en: {
-        hpc: {
-          human: "https://www.swissmedic.ch/swissmedic/en/home/humanarzneimittel/market-surveillance/health-professional-communication--hpc-.html"
-        },
-        recall: {
-          human: "https://www.swissmedic.ch/swissmedic/en/home/humanarzneimittel/market-surveillance/qualitaetsmaengel-und-chargenrueckrufe/batch-recalls.html"
-        }
+    # Swissmedic hat seine Website am 01.12.2026 umgebaut. Der alte Baum
+    # /swissmedic/<lang>/home/... ist vollstaendig weg (404), und die neuen
+    # Pfade sind in allen vier Sprachen gleich - nur das Sprachkuerzel
+    # wechselt, waehrend vorher jede Sprache ihren eigenen Pfad hatte.
+    RSS_PATHS = {
+      hpc: "/product-safety/medicines-safety-information/Sicherheitskommunikation---HPC.html",
+      recall: "/product-safety/medicines-market-surveillance/batch-recalls-human-medicines.html"
+    }
+    RSS_URLS = LookandfeelBase::DICTIONARIES.keys.each_with_object({}) { |lang, alle|
+      alle[lang.to_sym] = RSS_PATHS.each_with_object({}) { |(type, path), je_typ|
+        url = "https://www.swissmedic.ch/#{lang}#{path}"
+        # :index war bis zum Umbau eine eigene Adresse: die AEM-Teaserliste
+        # (.../_jcr_content/par/teaserlist.content.paging-N.html), die die
+        # Eintraege als HTML-Schnipsel lieferte und ueber die paging-Nummer
+        # weiterblaetterte. Das neue CMS (Magnolia) hat sie nicht; die Liste
+        # wird im Browser nachgeladen. Bis eine neue Quelle da ist zeigt
+        # :index deshalb auf die Seite selbst - swissmedic_entries_of laedt
+        # sie, findet keine Eintraege und sagt es (siehe
+        # update_swissmedic_feed), statt den Feed still einfrieren zu lassen.
+        je_typ[type] = {human: url, index: url}
       }
     }
-    RSS_URLS.keys.each do |lang|
-      RSS_URLS[lang][:recall][:index] = RSS_URLS[lang][:recall][:human].sub(/\.html$/, "/_jcr_content/par/teaserlist.content.paging-1.html?pageIndex=1")
-      RSS_URLS[lang][:hpc] [:index] = RSS_URLS[lang][:hpc] [:human].sub(/\.html$/, "/_jcr_content/par/columncontrols/items/0/column/teaserlist.content.paging-1.html?pageIndex=1")
-    end
 
     # Held only "just-medical" until that flavor was retired in August 2026 -
     # it produced no files and served no requests. generate_flavored_rss is a
@@ -133,19 +116,23 @@ module ODDB
         base_uri = RSS_URLS[lang.to_sym][type][:index]
         uri = URI(base_uri)
         host = uri.scheme + "://" + uri.host
-        first_page = Nokogiri::HTML(fetch_with_http(base_uri))
-        step_nr = 1
-        while true
-          break unless first_page
-          first_page.xpath(".//div[@class='row']").each do |item|
-            result = detail_info(host, item, count)
-            entries[lang] << result if result and !entries[lang].index { |x| x[:title] == result[:title] and x[:date] == result[:date] }
-          end
-          step_nr += 1
-          # In January 2019 swissmedic changed the text from "Keine Resultate" to "Keine Ergebnisse" and the import never finished
-          LogFile.append("oddb/debug", " swissmedic_entries_of: #{type} #{base_uri.gsub("1", step_nr.to_s)}", Time.now.utc) if step_nr > 20
-          first_page = Nokogiri::HTML(fetch_with_http(base_uri.gsub("1", step_nr.to_s)))
-          break if /Keine (Resultate|Ergebnisse)/i.match?(first_page.text)
+        # **Kein Weiterblaettern mehr.** Hier stand eine Endlosschleife, die
+        # die naechste Seite mit `base_uri.gsub("1", step_nr.to_s)` baute -
+        # die AEM-Teaserliste hiess `...paging-1.html?pageIndex=1`, und die
+        # beiden Einsen wurden durch die Seitenzahl ersetzt. Abbruch war der
+        # Text "Keine Resultate" bzw. seit Januar 2019 "Keine Ergebnisse";
+        # als Swissmedic ihn damals umbenannte, lief der Import nicht fertig.
+        #
+        # Seit dem Website-Umbau vom 01.12.2026 gibt es diesen Endpunkt
+        # nicht mehr, und die neuen Adressen enthalten **keine "1"**: `gsub`
+        # waere wirkungslos, die Schleife holte ewig dieselbe Seite, und das
+        # Abbruchwort kaeme nie. Deshalb genau ein Abruf je Sprache. Wenn
+        # eine neue Quelle da ist, kommt das Blaettern mit ihr zurueck - und
+        # dann nicht wieder ueber `gsub` auf der ganzen Adresse.
+        page = Nokogiri::HTML(fetch_with_http(base_uri))
+        page.xpath(".//div[@class='row']").each do |item|
+          result = detail_info(host, item, count)
+          entries[lang] << result if result and !entries[lang].index { |x| x[:title] == result[:title] and x[:date] == result[:date] }
         end
       end
       entries
@@ -176,6 +163,19 @@ module ODDB
       @new_entry_count = 0
       entries = swissmedic_entries_of(type)
       LogFile.append("oddb/debug", " update_swissmedic_feed #{type} name #{@name}: #{entries.size} entries", Time.now.utc)
+      if entries.empty?
+        # Leer heisst hier nicht "nichts Neues", sondern "nichts gefunden",
+        # und das darf nicht still bleiben: der Zweig unten laesst den
+        # bestehenden Feed einfach stehen, also waere der Ausfall monatelang
+        # unsichtbar. Seit dem Swissmedic-Umbau vom 01.12.2026 laedt die
+        # Seite ihre Liste im Browser nach - der alte AEM-Endpunkt
+        # (teaserlist.content.paging-N.html) existiert nicht mehr, und ein
+        # Abruf vom Server bringt keine Eintraege. Solange das so ist, muss
+        # der Lauf es sagen.
+        raise "#{@name}: #{RSS_URLS[LookandfeelBase::DICTIONARIES.keys.first.to_sym][type][:index]} " \
+          "geladen, aber 0 Eintraege gefunden. Swissmedic rendert die Liste seit dem " \
+          "Website-Umbau vom 01.12.2026 clientseitig; dieser Feed braucht eine neue Quelle."
+      end
       unless entries.empty?
         previous_update = @app.rss_updates[@name]
         update_rss_feeds(@name, entries, View::Rss::Swissmedic)

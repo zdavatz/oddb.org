@@ -8,6 +8,7 @@ require "custom/lookandfeelbase"
 require "mechanize"
 require "drb"
 require "util/latest"
+require "util/swissmedic_lists"
 require "date"
 require "json"
 require "simple_xlsx_reader"
@@ -37,7 +38,20 @@ module ODDB
     SHORTAGE_API_NAME = "api_engpaesse"
     SHORTAGE_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
     SHORTAGE_DETAIL_URL = BASE_URI + "/index.php/detail-lieferengpass/?ID="
-    NoMarketingSource = "https://www.swissmedic.ch/dam/swissmedic/de/dokumente/internetlisten/meldungen_art11_ham.xlsx.download.xlsx/Liste%20Meldungen%2011%20VAM.xlsx"
+    # Die Liste der Meldungen nach **Art. 11 VAM** (Arzneimittelverordnung,
+    # SR 812.212.21): die Zulassungsinhaberin muss Swissmedic melden, wenn
+    # ein Arzneimittel innerhalb eines Jahres nach der Zulassung nicht in
+    # Verkehr gebracht wird (Abs. 1) oder wenn der Vertrieb eingestellt oder
+    # fuer mehr als ein Jahr unterbrochen wird (Abs. 2-4); nach Abs. 5
+    # veroeffentlicht Swissmedic diese Meldungen, monatlich nachgefuehrt.
+    # Daraus kommen nomarketing_date, nomarketing_since und
+    # nodelivery_since auf dem Package.
+    #
+    # Die Adresse stand hier bis zum 01.12.2026 festgeschrieben und war mit
+    # dem Website-Umbau von Swissmedic tot (404). Sie darf auch nicht wieder
+    # festgeschrieben werden: die neue Form /dam/jcr:<uuid>/<name>.<hash>.xlsx
+    # traegt einen Inhalts-Hash und wechselt mit jedem Monatsstand.
+    # ODDB::SwissmedicLists liest sie von der Uebersichtsseite.
 
     def initialize app, opts = {reparse: false}
       super(app)
@@ -72,10 +86,31 @@ module ODDB
       @has_relevant_changes = false
       @agent = agent
       start_time = Time.now
-      update_nomarketing
+      # Die Lieferengpaesse zuerst, die Art.-11-Liste danach, und ihr Fehler
+      # reisst den Lauf nicht mehr ab. Am 01.12.2026 stand update_nomarketing
+      # vorne: ein 404 auf der Swissmedic-Liste (Website-Umbau) beendete das
+      # ganze Plugin, **bevor** drugshortage.ch ueberhaupt befragt wurde. Der
+      # Lieferengpass-Import fiel einen Tag aus, es gab kein
+      # drugshortage-<datum>.json und kein CSV - und die Fehlermail hiess
+      # "Error: drugshortage.ch", obwohl drugshortage.ch nie im Spiel war.
+      # Zwei Quellen, zwei Schicksale.
       update_drugshortage
+      nomarketing_error = nil
+      begin
+        update_nomarketing
+      rescue SignalException, Interrupt, SystemExit
+        raise
+      rescue StandardError => error
+        nomarketing_error = error
+        LogFile.append("oddb/debug",
+          " ShortagePlugin update_nomarketing scheiterte: #{error.class} #{error.message}", Time.now)
+      end
       export_drugshortage_csv
       @duration_in_secs = (Time.now.to_i - start_time.to_i)
+      # Erst jetzt weiterwerfen: der Export ist durch, die Engpaesse sind
+      # drin, und der Fehler kommt trotzdem per Mail - er darf nicht
+      # verschluckt werden.
+      raise nomarketing_error if nomarketing_error
     end
 
     def export_drugshortage_csv
@@ -278,7 +313,12 @@ module ODDB
     end
 
     def get_latest_nomarketing_file
-      Latest.get_latest_file(@latest_nomarketing, NoMarketingSource)
+      # @nomarketing_href wurde bis zum 01.12.2026 nirgends zugewiesen,
+      # obwohl der Bericht und Package#nomarketing_link es lesen ("Nothing
+      # changed in " ohne Adresse). Jetzt steht die Adresse drin, aus der
+      # die Liste tatsaechlich kam.
+      @nomarketing_href = SwissmedicLists.download_url(SwissmedicLists::ART11_VAM)
+      Latest.get_latest_file(@latest_nomarketing, @nomarketing_href)
     end
 
     def update_nomarketing_packages

@@ -53,7 +53,6 @@ module ODDB
       @bag_listen = File.join(ODDB::TEST_DATA_DIR, "html/listen_neu.html")
       @current = File.join(ODDB::TEST_DATA_DIR, "xlsx/Packungen-2019.01.31.xlsx")
       @target = File.join @archive, "xls", @@today.strftime("Packungen-%Y.%m.%d.xlsx")
-      @plugin.should_receive(:fetch_with_http).with("https://www.swissmedic.ch/swissmedic/de/home/services/listen_neu.html").and_return(File.read(@bag_listen)).by_default
       @plugin.should_receive(:open).with(ODDB::SwissmedicPlugin.get_packages_url).and_return(File.read(@current)).by_default
       @prep_from = File.join(ODDB::TEST_DATA_DIR, "xlsx/Erweiterte_Arzneimittelliste_HAM_31012019.xlsx")
       FileUtils.cp(@prep_from, File.join(@archive, "xls", "Erweiterte_Arzneimittelliste_HAM_31012019.xlsx"),
@@ -61,9 +60,15 @@ module ODDB
       @plugin.should_receive(:fetch_with_http).with(ODDB::SwissmedicPlugin.get_preparations_url).and_return(File.read(@prep_from)).by_default
       FileUtils.makedirs(File.dirname(@latest)) unless File.exist?(File.dirname(@latest))
       FileUtils.rm(@latest) if File.exist?(@latest)
-      puts ODDB::SwissmedicPlugin.get_preparations_url
-      assert_equal("https://www.swissmedic.ch/dam/swissmedic/de/dokumente/internetlisten/zugelassene_packungen_ham.xlsx.download.xlsx/Zugelassene_Packungen%20HAM_31012019.xlsx", ODDB::SwissmedicPlugin.get_packages_url)
-      assert_equal("https://www.swissmedic.ch/dam/swissmedic/de/dokumente/internetlisten/erweiterte_ham.xlsx.download.xlsx/Erweiterte_Arzneimittelliste%20HAM_31012019.xlsx", ODDB::SwissmedicPlugin.get_preparations_url)
+      # Die Adressen kommen seit dem Swissmedic-Umbau vom 01.12.2026 aus
+      # html/verzeichnisse-humanarzneimittel.html, nicht mehr aus
+      # listen_neu.html. Geprueft wird der **Dateiname**, nicht die ganze
+      # Adresse: /dam/jcr:<uuid>/<name>.<hash>.xlsx traegt einen
+      # Inhalts-Hash, und ein neuer Abzug der Fixture wechselt ihn.
+      assert_match(%r{/dam/jcr:[0-9a-f-]+/zugelassene-packungen-ham_de_fr\.\h+\.xlsx\z},
+        ODDB::SwissmedicPlugin.get_packages_url)
+      assert_match(%r{/dam/jcr:[0-9a-f-]+/erweiterte-arzneimittelliste-ham_de_fr\.\h+\.xlsx\z},
+        ODDB::SwissmedicPlugin.get_preparations_url)
     end
 
     def teardown

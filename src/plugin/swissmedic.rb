@@ -28,6 +28,7 @@ require "util/persistence"
 require "util/today"
 require "swissmedic-diff"
 require "util/logfile"
+require "util/swissmedic_lists"
 require "parslet"
 require "parslet/convenience"
 require "simple_xlsx_reader"
@@ -44,7 +45,13 @@ module ODDB
     SCALE_P = %r{pro\s+(?<scale>(?<qty>[\d.,]+)\s*(?<unit>[kcmuµn]?[glh]))}u
     $swissmedic_memory_error = nil
     DATE_FORMAT = "%d.%m.%Y"
-    BASE_URL = "https://www.swissmedic.ch"
+    # Bis zum Website-Umbau von Swissmedic am 01.12.2026 wurde hier
+    # BASE_URL + "/swissmedic/de/home/services/listen_neu.html" gelesen und
+    # der Verweis am **Linktext** gesucht. Beides ist weg: die Seite
+    # antwortet 404, und auf der neuen Uebersicht heissen die Verweise nach
+    # der Datei statt "Zugelassene Packungen". ODDB::SwissmedicLists sucht
+    # ueber den Dateinamen im href und holt die Seite einmal je Prozess;
+    # warum die Adressen nicht festgeschrieben werden duerfen, steht dort.
 
     def self.get_packages_url
       @@packages_url
@@ -61,10 +68,9 @@ module ODDB
     public
 
     def initialize(app = nil, archive = ODDB::WORK_DIR)
-      doc = Nokogiri::HTML(URI.open(BASE_URL + "/swissmedic/de/home/services/listen_neu.html"))
-      @@packages_url = BASE_URL + doc.xpath("//a").find { |x| /Zugelassene Packungen/.match(x.children.text) }.attributes["href"].value
-      @@gpreparations_url = BASE_URL + doc.xpath("//a").find { |x| /Erweiterte Arzneimittel/.match(x.children.text) }.attributes["href"].value
-      @comarketing_url = BASE_URL + doc.xpath("//a").find { |x| /Zugelassene Co-Marketing-Humanarzneimittel/.match(x.children.text) }.attributes["href"].value
+      @@packages_url = SwissmedicLists.download_url(SwissmedicLists::PACKAGES)
+      @@gpreparations_url = SwissmedicLists.download_url(SwissmedicLists::PREPARATIONS)
+      @comarketing_url = SwissmedicLists.download_url(SwissmedicLists::COMARKETING)
       super(app)
       @archive = File.join archive, "xls"
       FileUtils.mkdir_p @archive
