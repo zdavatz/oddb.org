@@ -1,0 +1,49 @@
+{
+  "results": [
+    {
+      "id": "ceb59131-a9bd-4383-804e-86289274eca6",
+      "title": "Chargenrückruf – Tavneos, Hartkapseln",
+      "subline": "Rückzug der Chargen NAD85701, NAC02702, NAC88601 und NAC93301 bis auf Stufe Detailhandel",
+      "lastModificationDate": "2026-11-30",
+      "categories": [
+        {
+          "uuid": "b7456a07-1cd1-4387-b39c-7cde82a2ab0d",
+          "name": "Chargenrückrufe"
+        }
+      ],
+      "link": "/de/product-safety/medicines-market-surveillance/batch-recalls-human-medicines/chargenrueckruf-tavneos-hartkapseln.html"
+    },
+    {
+      "id": "b055d770-3749-4461-8f68-807dfe2c6552",
+      "title": "Chargenrückruf – Ologynelle, Filmtabletten",
+      "subline": "",
+      "lastModificationDate": "2026-11-10",
+      "categories": [
+        {
+          "uuid": "b7456a07-1cd1-4387-b39c-7cde82a2ab0d",
+          "name": "Chargenrückrufe"
+        }
+      ],
+      "link": "/de/product-safety/medicines-market-surveillance/batch-recalls-human-medicines/chargenrueckruf-ologynelle-filmtabletten.html"
+    },
+    {
+      "id": "59926062-b450-4f47-be42-01af8cd7e692",
+      "title": "Chargenrückruf – Elocom, Lösung zur Anwendung auf der Haut",
+      "subline": "",
+      "lastModificationDate": "2026-09-18",
+      "categories": [
+        {
+          "uuid": "b7456a07-1cd1-4387-b39c-7cde82a2ab0d",
+          "name": "Chargenrückrufe"
+        }
+      ],
+      "link": "/de/product-safety/medicines-market-surveillance/batch-recalls-human-medicines/chargenrueckruf-elocom-loesung-zur-anwendung-auf-der-haut.html"
+    }
+  ],
+  "metadata": {
+    "page": 1,
+    "perPage": 3,
+    "pages": 1,
+    "total": 3
+  }
+}

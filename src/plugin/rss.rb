@@ -4,6 +4,8 @@
 # RssPlugin -- oddb.org -- 16.08.2007 -- hwyss@ywesee.com
 
 require "date"
+require "json"
+require "uri"
 require "plugin/plugin"
 require "util/logfile"
 require "custom/lookandfeelbase"
@@ -15,6 +17,8 @@ require "mechanize"
 
 module ODDB
   class RssPlugin < Plugin
+    SWISSMEDIC_HOST = "https://www.swissmedic.ch"
+
     # Swissmedic hat seine Website am 01.12.2026 umgebaut. Der alte Baum
     # /swissmedic/<lang>/home/... ist vollstaendig weg (404), und die neuen
     # Pfade sind in allen vier Sprachen gleich - nur das Sprachkuerzel
@@ -25,18 +29,47 @@ module ODDB
     }
     RSS_URLS = LookandfeelBase::DICTIONARIES.keys.each_with_object({}) { |lang, alle|
       alle[lang.to_sym] = RSS_PATHS.each_with_object({}) { |(type, path), je_typ|
-        url = "https://www.swissmedic.ch/#{lang}#{path}"
-        # :index war bis zum Umbau eine eigene Adresse: die AEM-Teaserliste
-        # (.../_jcr_content/par/teaserlist.content.paging-N.html), die die
-        # Eintraege als HTML-Schnipsel lieferte und ueber die paging-Nummer
-        # weiterblaetterte. Das neue CMS (Magnolia) hat sie nicht; die Liste
-        # wird im Browser nachgeladen. Bis eine neue Quelle da ist zeigt
-        # :index deshalb auf die Seite selbst - swissmedic_entries_of laedt
-        # sie, findet keine Eintraege und sagt es (siehe
-        # update_swissmedic_feed), statt den Feed still einfrieren zu lassen.
-        je_typ[type] = {human: url, index: url}
+        # Die Seite, auf der ein Mensch die Liste liest. Die Eintraege holt
+        # der Import nicht mehr von hier, sondern aus der Nachrichten-API -
+        # siehe NEWS_API.
+        je_typ[type] = {human: "#{SWISSMEDIC_HOST}/#{lang}#{path}"}
       }
     }
+
+
+    # **Die Nachrichten-API des neuen Swissmedic-CMS.**
+    #
+    # Mit dem Umbau vom 01.12.2026 stehen die Eintraege nicht mehr im
+    # Server-HTML: die Seite liefert eine leere Huelle
+    # (`<div data-vue-app="news-overview">`) und daneben einen JSON-Block
+    # (`<script type="application/json" data-vue-bootstrap=...>`) mit den
+    # props der Vue-Komponente - darunter die **Kategorie-UUID**. Die
+    # Komponente ruft damit
+    #
+    #   /.rest/news/v1?lang=<de|fr|it|en>&limit=<n>&offset=<n>&categories=<uuid>
+    #
+    # und bekommt `{"results": [...], "metadata": {page, perPage, pages, total}}`.
+    # Je Treffer: `title`, `subline`, `link` (relativ), `lastModificationDate`
+    # (ISO), `categories`, `id`. Gefunden im Bundle
+    # /.resources/foundation/webResources/assets/mount-DFB3_ba0.js, das die
+    # Komponente `news-overview` nachlaedt.
+    #
+    # Die UUIDs stehen in den props der jeweiligen Seite und sind
+    # sprachunabhaengig (die Sprache waehlt der `lang`-Parameter). Aendert
+    # Swissmedic eine, kommen 0 Eintraege - und `update_swissmedic_feed`
+    # sagt es, statt den Feed still einfrieren zu lassen.
+    NEWS_API = "#{SWISSMEDIC_HOST}/.rest/news/v1"
+    NEWS_CATEGORIES = {
+      hpc: "d5a4246e-a362-48e6-acb1-4fe10c2b560a",      # "DHPC/HPC"
+      recall: "b7456a07-1cd1-4387-b39c-7cde82a2ab0d"    # "Chargenrueckrufe"
+    }
+    NEWS_PAGE_LIMIT = 100
+    # Obergrenze, und zwar ausdruecklich: hier stand bis zum 01.12.2026 ein
+    # `while true`, dessen Abbruch an einem **Text** auf der Seite hing
+    # ("Keine Resultate", von Swissmedic im Januar 2019 in "Keine
+    # Ergebnisse" umbenannt, worauf der Import nicht fertig lief). Eine
+    # Schleife ueber eine Fremdquelle braucht eine Zahl, kein Stichwort.
+    NEWS_MAX_PAGES = 20
 
     # Held only "just-medical" until that flavor was retired in August 2026 -
     # it produced no files and served no requests. generate_flavored_rss is a
@@ -81,58 +114,85 @@ module ODDB
       description
     end
 
-    def detail_info(host, container, count = false)
+    # Die Adresse eines Abrufs der Nachrichten-API.
+    def news_url(uuid, lang, offset, limit = NEWS_PAGE_LIMIT)
+      query = URI.encode_www_form([["lang", lang], ["limit", limit],
+        ["offset", offset], ["categories", uuid]])
+      "#{NEWS_API}?#{query}"
+    end
+
+    # Einen API-Treffer in die Form bringen, die View::Rss::Swissmedic
+    # erwartet: :link, :title, :date, :description.
+    #
+    # Das Datum kommt als ISO (`2026-11-04`) und geht als `%d.%m.%Y`
+    # weiter - so stand es auch vorher im Feed, und die Leser sollen vom
+    # Quellenwechsel nichts merken.
+    #
+    # Die Beschreibung bleibt `<Verweis auf oddb> <br> <Untertitel>`.
+    # compose_oddb_link holt dafuer die Detailseite und sucht die
+    # Zulassungsnummer in deren Tabelle - das geht nach dem Umbau
+    # unveraendert, die Detailseiten liefern ihre Tabelle serverseitig
+    # ("Zulassungsnummer" / "65337").
+    def news_entry(result, count = false)
       entry = {}
-      entry[:link] = host + container.xpath(".//h3/a").first.attributes["href"].text
-      oddb_link = compose_oddb_link(entry[:link])
+      entry[:link] = SWISSMEDIC_HOST + result["link"].to_s
+      entry[:title] = result["title"].to_s
       @downloaded_urls[entry[:link]] = true
-      @current_issue_count ||= 0 # for unit test
+      @current_issue_count ||= 0
       @new_entry_count ||= 0
-      title = container.xpath(".//h3/a").text
-      entry[:title] = title
-      date_field = container.xpath(".//div/p[@class='teaserDate']").text
-      entry[:date] = date_field
-      entry[:description] = oddb_link + "<br>" + container.xpath(".//div/p")[1..-1].text
-      date = Date.parse(date_field.to_s)
-      if count
-        if date.year == @@today.year and date.month == @@today.month
-          # LogFile.append('oddb/debug', " rss adding current issue: #{date.to_s} #{title}", Time.now.utc)
-          @current_issue_count += 1
-        end
-        if @app.rss_updates[@name] and date >= @app.rss_updates[@name].first
+      date = begin
+        Date.parse(result["lastModificationDate"].to_s)
+      rescue
+        nil
+      end
+      entry[:date] = date ? date.strftime("%d.%m.%Y") : ""
+      entry[:description] = [compose_oddb_link(entry[:link]), result["subline"].to_s]
+        .reject { |part| part.to_s.empty? }.join("<br>")
+      if count && date
+        @current_issue_count += 1 if date.year == @@today.year && date.month == @@today.month
+        if @app.rss_updates[@name] && date >= @app.rss_updates[@name].first
           @new_entry_count += 1
-          LogFile.append("oddb/debug", " rss adding new entry: #{date} #{title}", Time.now.utc)
+          LogFile.append("oddb/debug", " rss adding new entry: #{date} #{entry[:title]}", Time.now.utc)
         end
       end
       entry
     end
 
+    # Alle Eintraege einer Kategorie, je Sprache, ueber die Nachrichten-API.
+    #
+    # Vorher wurde die Uebersichtsseite gelesen und ueber
+    # `div[@class='row']` geparst; diese Zeilen liefert das neue CMS nicht
+    # mehr. Geblaettert wird jetzt ueber `offset` und `metadata.total`, mit
+    # NEWS_MAX_PAGES als harter Obergrenze.
     def swissmedic_entries_of(type)
       entries = Hash.new { |h, k| h[k] = [] }
-      return entries unless RSS_URLS[LookandfeelBase::DICTIONARIES.keys.first.to_sym].keys.index(type)
+      uuid = NEWS_CATEGORIES[type]
+      return entries unless uuid
       LookandfeelBase::DICTIONARIES.each_key do |lang|
         @lang = lang # current_lang
         count = (lang == "de")
-        base_uri = RSS_URLS[lang.to_sym][type][:index]
-        uri = URI(base_uri)
-        host = uri.scheme + "://" + uri.host
-        # **Kein Weiterblaettern mehr.** Hier stand eine Endlosschleife, die
-        # die naechste Seite mit `base_uri.gsub("1", step_nr.to_s)` baute -
-        # die AEM-Teaserliste hiess `...paging-1.html?pageIndex=1`, und die
-        # beiden Einsen wurden durch die Seitenzahl ersetzt. Abbruch war der
-        # Text "Keine Resultate" bzw. seit Januar 2019 "Keine Ergebnisse";
-        # als Swissmedic ihn damals umbenannte, lief der Import nicht fertig.
-        #
-        # Seit dem Website-Umbau vom 01.12.2026 gibt es diesen Endpunkt
-        # nicht mehr, und die neuen Adressen enthalten **keine "1"**: `gsub`
-        # waere wirkungslos, die Schleife holte ewig dieselbe Seite, und das
-        # Abbruchwort kaeme nie. Deshalb genau ein Abruf je Sprache. Wenn
-        # eine neue Quelle da ist, kommt das Blaettern mit ihr zurueck - und
-        # dann nicht wieder ueber `gsub` auf der ganzen Adresse.
-        page = Nokogiri::HTML(fetch_with_http(base_uri))
-        page.xpath(".//div[@class='row']").each do |item|
-          result = detail_info(host, item, count)
-          entries[lang] << result if result and !entries[lang].index { |x| x[:title] == result[:title] and x[:date] == result[:date] }
+        offset = 0
+        pages = 0
+        loop do
+          pages += 1
+          if pages > NEWS_MAX_PAGES
+            LogFile.append("oddb/debug",
+              " swissmedic_entries_of #{type} #{lang}: NEWS_MAX_PAGES erreicht, abgebrochen", Time.now.utc)
+            break
+          end
+          url = news_url(uuid, lang, offset)
+          answer = JSON.parse(fetch_with_http(url))
+          results = answer["results"] || []
+          LogFile.append("oddb/debug",
+            " swissmedic_entries_of #{type} #{lang}: #{results.size} von #{answer.dig("metadata", "total")} ab #{offset}", Time.now.utc)
+          results.each { |result|
+            entry = news_entry(result, count)
+            next if entries[lang].index { |x| x[:title] == entry[:title] && x[:date] == entry[:date] }
+            entries[lang] << entry
+          }
+          break if results.empty?
+          offset += NEWS_PAGE_LIMIT
+          break if offset >= answer.dig("metadata", "total").to_i
         end
       end
       entries
@@ -172,9 +232,9 @@ module ODDB
         # (teaserlist.content.paging-N.html) existiert nicht mehr, und ein
         # Abruf vom Server bringt keine Eintraege. Solange das so ist, muss
         # der Lauf es sagen.
-        raise "#{@name}: #{RSS_URLS[LookandfeelBase::DICTIONARIES.keys.first.to_sym][type][:index]} " \
-          "geladen, aber 0 Eintraege gefunden. Swissmedic rendert die Liste seit dem " \
-          "Website-Umbau vom 01.12.2026 clientseitig; dieser Feed braucht eine neue Quelle."
+        raise "#{@name}: #{news_url(NEWS_CATEGORIES[type], "de", 0)} " \
+          "abgefragt, aber 0 Eintraege erhalten. Hat Swissmedic die Kategorie-UUID " \
+          "geaendert? Sie steht im JSON-Block von #{RSS_URLS[:de][type][:human]}."
       end
       unless entries.empty?
         previous_update = @app.rss_updates[@name]

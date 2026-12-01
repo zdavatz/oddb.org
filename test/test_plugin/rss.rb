@@ -183,92 +183,97 @@ module ODDB
       assert_equal("update_rss_feeds", @plugin.update_price_feeds(Date.new(2011, 2, 3)))
     end
 
-    def setup_marktueberwachung
-      @host = "https://www.swissmedic.ch"
-      @first_recall = {link: "https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/qualitaetsmaengel-und-chargenrueckrufe/chargenrueckrufe/chargenrueckruf-acnecremepluswidmer.html",
-                       title: "Chargenrückruf – Acne Crème plus Widmer",
-                       date: "07.11.2017",
-                       description: "<a href='https://ch.oddb.org/de/gcc/show/reg/47033' target='_blank'>Swissmedic-Registration 47033</a><br>Die Firma Louis Widmer AG zieht vorsorglich die obenerwähnten Chargen von 47033 Acne Crème plus Widmer bis auf Stufe Detailhandel vom Markt zurück. "}
-      @first_hpc = {link: "https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/health-professional-communication--hpc-/dhpc-dantrolen-ivinjektionsloesung.html",
-                    title: "DHPC - Dantrolen i.v., Injektionslösung",
-                    date: "17.11.2017",
-                    description: "<a href='https://ch.oddb.org/de/gcc/show/reg/45217' target='_blank'>Swissmedic-Registration 45217</a><br>Die Firma Norgine AG informiert über wichtige, die Anwendung von Dantrolen i.v., Injektionslösung betreffende Änderungen."}
-
+    # Die Eintraege kommen seit dem Swissmedic-Umbau vom 01.12.2026 aus der
+    # Nachrichten-API (/.rest/news/v1), nicht mehr aus dem HTML der
+    # Uebersichtsseite - dort steht die Liste nicht mehr. Die Fixtures sind
+    # echte Antworten vom 01.12.2026, auf drei Treffer gekuerzt und mit
+    # metadata.total = 3, damit die Blaetterschleife nach einem Abruf endet.
+    #
+    # compose_oddb_link holt zusaetzlich die Detailseite und sucht die
+    # Zulassungsnummer in deren Tabelle; dafuer bleiben die beiden alten
+    # Detailseiten-Fixtures, die das weiter abbilden.
+    def setup_news_api
       @app.should_receive(:rss_updates).and_return({})
       @app.should_receive(:odba_isolated_store).and_return("odba_isolated_store")
       example_dir = File.join(ODDB::TEST_DATA_DIR, "html/swissmedic")
-      @hpc_example_url = "https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/health-professional-communication--hpc-/dhpc-dantrolen-ivinjektionsloesung.html"
-      @recall_example_url = "https://www.swissmedic.ch/swissmedic/de/home/humanarzneimittel/marktueberwachung/health-professional-communication--hpc-/dhpc-dantrolen-ivinjektionsloesung.html"
-      # Bis zum 01.12.2026 wurden hier drei Seiten je Sprache und Typ
-      # nachgestellt: die Adresse der AEM-Teaserliste trug die Seitenzahl
-      # (`paging-1.html?pageIndex=1`), der Test ersetzte die "1" wie der
-      # Code selbst, und Seite 3 war `page-empty.html` als Abbruch. Mit dem
-      # Swissmedic-Umbau ist dieser Endpunkt weg, `swissmedic_entries_of`
-      # holt genau eine Seite je Sprache, und die neuen Adressen enthalten
-      # keine "1" - die drei Durchgaenge haetten dieselbe Adresse dreimal
-      # gestubt, mit der leeren Seite als letztem Gewinner.
-      #
-      # Die Fixtures bleiben: sie sind der Abzug der alten Teaserliste und
-      # pruefen weiter, dass `detail_info` und die Zeilen-Erkennung
-      # funktionieren. Was sie **nicht** mehr pruefen, ist das Blaettern -
-      # das gibt es nicht mehr zu pruefen.
-      ODDB::RssPlugin::RSS_URLS.each do |lang, lang_cont|
-        [:hpc, :recall].each do |rss_type|
-          url = ((rss_type == :hpc) ? @first_hpc[:link] : @first_recall[:link])
-          @plugin.should_receive(:fetch_with_http).with(url).and_return(File.read(File.join(example_dir, File.basename(url))))
-          example_file = File.join(example_dir, "page-#{rss_type}-1.html")
-          assert(File.exist?(example_file), "Fixture fehlt: #{example_file}")
-          @plugin.should_receive(:fetch_with_http).with(lang_cont[rss_type][:index]).and_return(File.read(example_file))
-        end
-      end
-      @plugin.should_receive(:fetch_with_http).and_return("")
+      json_dir = File.join(ODDB::TEST_DATA_DIR, "json")
+      @news = {}
+      [:hpc, :recall].each { |type|
+        datei = File.join(json_dir, "news-#{type}.json")
+        assert(File.exist?(datei), "Fixture fehlt: #{datei}")
+        @news[type] = JSON.parse(File.read(datei))
+        ODDB::RssPlugin::RSS_URLS.each_key { |lang|
+          url = @plugin.send(:news_url, ODDB::RssPlugin::NEWS_CATEGORIES[type], lang.to_s, 0)
+          @plugin.should_receive(:fetch_with_http).with(url).and_return(File.read(datei))
+        }
+      }
+      # Jede Detailseite, die news_entry anfaesst, auf eine Fixture legen -
+      # eine echte Zulassungsnummer in einer echten Tabelle.
+      detail = File.read(File.join(example_dir, "dhpc-dantrolen-ivinjektionsloesung.html"))
+      @plugin.should_receive(:fetch_with_http).and_return(detail)
     end
 
-    def test_recall_example
-      setup_marktueberwachung
-      first_page = Nokogiri::HTML(@plugin.fetch_with_http(ODDB::RssPlugin::RSS_URLS[:de][:recall][:index]))
-      detail = first_page.xpath(".//div[@class='row']").first
-      result = @plugin.detail_info(@host, detail, true)
-      assert_equal("Chargenrückruf – Acne Crème plus Widmer", result[:title])
-      @first_recall.each do |key, value|
-        assert_equal(value, result[key])
-      end
+    def test_news_entry_maps_the_api_fields
+      setup_news_api
+      result = @news[:hpc]["results"].first
+      entry = @plugin.send(:news_entry, result)
+      assert_equal("DHPC – Respreeza (alpha-1-proteinasi inhibitor humanum)", entry[:title])
+      assert_equal("https://www.swissmedic.ch" + result["link"], entry[:link])
+      # ISO rein, %d.%m.%Y raus - so stand es auch vor dem Quellenwechsel im
+      # Feed, damit die Leser nichts merken.
+      assert_equal("04.11.2026", entry[:date])
+      assert_match(/Defekte der Verschlussintegrit/, entry[:description])
     end
 
-    def test_hpc_example
-      setup_marktueberwachung
-      first_page = Nokogiri::HTML(@plugin.fetch_with_http(ODDB::RssPlugin::RSS_URLS[:de][:hpc][:index]))
-      detail = first_page.xpath(".//div[@class='row']").first
-      result = @plugin.detail_info(@host, detail, true)
-      @first_hpc.each do |key, value|
-        assert_equal(value, result[key], "key #{key} should match #{value}")
-      end
-    end
-
-    def test_swissmedic_entries_of__with_recall
-      setup_marktueberwachung
-      to_test = @first_recall.clone
-      entries = @plugin.update_recall_feed
-      assert_equal(["de", "fr", "en"], entries.keys)
-      assert_equal("Chargenrückruf – Acne Crème plus Widmer", entries["de"].first[:title])
-      to_test.each do |key, value|
-        assert_equal(value, entries["de"].first[key], "key #{key} should match #{value}")
-      end
-      assert_equal(10, entries["de"].length)
+    # Die Beschreibung bleibt "<Verweis auf oddb><br><Untertitel>".
+    def test_news_entry_keeps_the_oddb_registration_link
+      setup_news_api
+      entry = @plugin.send(:news_entry, @news[:hpc]["results"].first)
+      assert_match(%r{<a href='[^']*/de/gcc/show/reg/45217'[^>]*>}, entry[:description],
+        "der Verweis auf die Registrierung kommt aus der Detailseite")
+      assert_match(/<br>/, entry[:description])
     end
 
     def test_swissmedic_entries_of__with_hpc
-      setup_marktueberwachung
+      setup_news_api
       entries = @plugin.update_hpc_feed
-      @first_hpc.clone
       assert_equal(["de", "fr", "en"], entries.keys)
-      assert_equal(12, entries["de"].length)
-      assert_equal("DHPC - Dantrolen i.v., Injektionslösung", entries["de"].first[:title])
-      assert_equal("DHPC – Cinryze 500 U (C1-INAKTIVATOR HUMAN)", entries["de"].last[:title])
-      entries["de"].first
-      @first_hpc.each do |key, value|
-        assert_equal(value, entries["de"].first[key], "key #{key} should match #{value}")
-      end
+      assert_equal(3, entries["de"].length)
+      assert_equal("DHPC – Respreeza (alpha-1-proteinasi inhibitor humanum)", entries["de"].first[:title])
+      assert_equal("04.11.2026", entries["de"].first[:date])
+    end
+
+    def test_swissmedic_entries_of__with_recall
+      setup_news_api
+      entries = @plugin.update_recall_feed
+      assert_equal(["de", "fr", "en"], entries.keys)
+      assert_equal(3, entries["de"].length)
+      assert_equal("Chargenrückruf – Tavneos, Hartkapseln", entries["de"].first[:title])
+      assert_equal("30.11.2026", entries["de"].first[:date])
+    end
+
+    # Ein unbekannter Typ hat keine Kategorie und darf nichts abrufen.
+    def test_swissmedic_entries_of__without_a_category
+      @plugin.should_receive(:fetch_with_http).never
+      assert_empty(@plugin.send(:swissmedic_entries_of, :gibt_es_nicht))
+    end
+
+    # Hier stand ein `while true`, dessen Abbruch an einem Text auf der
+    # Seite hing. Jetzt begrenzt NEWS_MAX_PAGES die Zahl der Abrufe - ohne
+    # das holte eine Quelle, die immer dasselbe liefert, ewig weiter.
+    def test_paging_stops_at_news_max_pages
+      @app.should_receive(:rss_updates).and_return({})
+      @app.should_receive(:odba_isolated_store).and_return("odba_isolated_store")
+      # Eine Antwort, die nie zu Ende geht: total viel groesser als alles,
+      # was die Seiten liefern.
+      endlos = {"results" => [{"title" => "x", "subline" => "", "link" => "/de/x.html",
+                               "lastModificationDate" => "2026-11-04"}],
+                "metadata" => {"total" => 10_000_000}}.to_json
+      @plugin.should_receive(:fetch_with_http).and_return(endlos)
+      entries = @plugin.send(:swissmedic_entries_of, :hpc)
+      # Drei Sprachen, je hoechstens NEWS_MAX_PAGES Abrufe - und weil alle
+      # Seiten denselben Eintrag liefern, bleibt je Sprache einer uebrig.
+      assert_equal(1, entries["de"].length)
     end
   end
 end

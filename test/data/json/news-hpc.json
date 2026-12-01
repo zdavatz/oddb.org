@@ -1,0 +1,49 @@
+{
+  "results": [
+    {
+      "id": "549b6760-5fa0-4642-9e9b-3c1fe771902b",
+      "title": "DHPC – Respreeza (alpha-1-proteinasi inhibitor humanum)",
+      "subline": "Defekte der Verschlussintegrität mit Risiko einer Dosisversäumnis und potenziellen Infektion",
+      "lastModificationDate": "2026-11-04",
+      "categories": [
+        {
+          "uuid": "d5a4246e-a362-48e6-acb1-4fe10c2b560a",
+          "name": "DHPC/HPC"
+        }
+      ],
+      "link": "/de/product-safety/medicines-safety-information/Sicherheitskommunikation---HPC/dhpc-respreeza-alpha-1-proteinasi-inhibitor-humanum.html"
+    },
+    {
+      "id": "26f57089-aeb9-44b7-acc9-cdc8efa75774",
+      "title": "DHPC – Clozapin",
+      "subline": "Überarbeitete Empfehlungen für die routinemässige Kontrolle des Blutbildes im Hinblick auf das Risiko einer Agranulozytose",
+      "lastModificationDate": "2026-09-26",
+      "categories": [
+        {
+          "uuid": "d5a4246e-a362-48e6-acb1-4fe10c2b560a",
+          "name": "DHPC/HPC"
+        }
+      ],
+      "link": "/de/product-safety/medicines-safety-information/Sicherheitskommunikation---HPC/dhpc-clozapin.html"
+    },
+    {
+      "id": "bf7e1ccc-16e9-41b4-a5d4-a301a5b2f125",
+      "title": "DHPC – Remsima® (Infliximab)",
+      "subline": "Die neue intravenöse Formulierung (100 mg und 350 mg, Konzentrat zur Herstellung einer Infusionslösung) enthält Sorbitol und ist daher bei Patientinnen und Patienten mit hereditärer Fruktoseintoleranz (HFI) kontraindiziert",
+      "lastModificationDate": "2026-09-25",
+      "categories": [
+        {
+          "uuid": "d5a4246e-a362-48e6-acb1-4fe10c2b560a",
+          "name": "DHPC/HPC"
+        }
+      ],
+      "link": "/de/product-safety/medicines-safety-information/Sicherheitskommunikation---HPC/dhpc-remsima-infliximab.html"
+    }
+  ],
+  "metadata": {
+    "page": 1,
+    "perPage": 3,
+    "pages": 1,
+    "total": 3
+  }
+}
