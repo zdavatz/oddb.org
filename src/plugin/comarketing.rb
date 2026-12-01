@@ -5,6 +5,8 @@
 
 require "plugin/plugin"
 require "plugin/swissmedic"
+require "util/swissmedic_lists"
+require "util/logfile"
 require "util/oddbconfig"
 require "util/searchterms"
 require "drb"
@@ -15,11 +17,35 @@ require "cmath"
 
 module ODDB
   class CoMarketingPlugin < Plugin
+    # Diese Methode wird aus einer **View** gerufen
+    # (View::AdditionalInformation#comarketing setzt damit das href des
+    # Co-Marketing-Quadrats auf jeder Packungsseite), und sie holt dafuer
+    # eine Seite von swissmedic.ch. Am 01.12.2026 hat sie deshalb zweierlei
+    # gerissen: `import_bsv` starb nach fuenfzig Minuten Arbeit beim
+    # Rendern der Preis-Feeds mit `OpenURI::HTTPError: 404`, und jede
+    # Packungsseite mit Co-Marketing haette Besuchern einen 500 geliefert -
+    # die alte Adresse war `BASE_URL + "/swissmedic/de/home/services/listen_neu.html"`,
+    # zusammengesetzt und deshalb von einer Suche nach ganzen Adressen nicht
+    # zu finden.
+    #
+    # Zwei Dinge daraus:
+    # - Die Adresse kommt jetzt aus `ODDB::SwissmedicLists`, also von der
+    #   Uebersichtsseite statt aus einem festgeschriebenen Pfad.
+    # - **Sie wirft nie.** Eine View darf nicht an einer Fremdquelle
+    #   scheitern; schlaegt das Aufloesen fehl, zeigt der Verweis auf die
+    #   Uebersichtsseite, und das Ergebnis wird so oder so gemerkt, damit
+    #   nicht jede Anfrage erneut nach draussen greift.
     def self.get_comarketing_url
-      @@comarketing_url ||= nil
-      return @@comarketing_url if @@comarketing_url
-      doc = Nokogiri::HTML(URI.open(ODDB::SwissmedicPlugin::BASE_URL + "/swissmedic/de/home/services/listen_neu.html"))
-      @@comarketing_url = ODDB::SwissmedicPlugin::BASE_URL + doc.xpath("//a").find { |x| /Zugelassene Co-Marketing-Humanarzneimittel/.match(x.children.text) }.attributes["href"].value
+      @@comarketing_url ||= begin
+        SwissmedicLists.download_url(SwissmedicLists::COMARKETING)
+      rescue SignalException, Interrupt, SystemExit
+        raise
+      rescue StandardError => error
+        LogFile.append("oddb/debug",
+          " CoMarketingPlugin.get_comarketing_url: #{error.class} #{error.message}; " \
+          "zeige auf die Uebersichtsseite", Time.now)
+        SwissmedicLists::BASE_URL + SwissmedicLists::HUMAN
+      end
     end
 
     def find(iksnr)
