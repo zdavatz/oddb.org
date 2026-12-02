@@ -24,7 +24,11 @@ module ODDB
     # Pfade sind in allen vier Sprachen gleich - nur das Sprachkuerzel
     # wechselt, waehrend vorher jede Sprache ihren eigenen Pfad hatte.
     RSS_PATHS = {
-      hpc: "/product-safety/medicines-safety-information/Sicherheitskommunikation---HPC.html",
+      # Seit 02.12.2026: Swissmedic hatte die Rubrik am Morgen entfernt und
+      # sie auf unsere Nachfrage unter "Heilmittelsicherheit" ->
+      # "Arzneimittelsicherheit" -> "DHPC" wieder aufgeschaltet (Antwort von
+      # Pia Stadelmann, Fall 79942). Die Kategorie-UUID blieb dieselbe.
+      hpc: "/product-safety/pharmacovigilance/dhpc.html",
       recall: "/product-safety/medicines-market-surveillance/batch-recalls-human-medicines.html"
     }
     RSS_URLS = LookandfeelBase::DICTIONARIES.keys.each_with_object({}) { |lang, alle|

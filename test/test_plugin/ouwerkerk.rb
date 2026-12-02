@@ -307,6 +307,93 @@ class TestOuwerkerkPlugin < Minitest::Test
     assert_equal(expected.sort, rows.sort)
   end
 
+
+  # Am 02.12.2026 lag in den change_flags des BSV-Logs ein Schluessel `nil`
+  # (eine Packung ohne Pointer bekam ihren ersten SL-Preis), und
+  # `pointer.parent.parent` riss den ganzen Med-Drugs-Export ab. Ein solcher
+  # Schluessel wird uebersprungen und gemeldet, der Rest geht hinaus.
+  def test_export_registrations_skips_a_nil_key
+    # Combine Swissmedic and BSV Updates but only Packages from BSV
+    pack1 = StubPackage.new
+    pack1.pointer = :foo
+    pack1.ikscd = "032"
+    pack1.ikscat = "A"
+    pack1.size = "100 Tabletten"
+    pack1.price_exfactory = 12.34
+    pack1.price_public = 56.78
+    pack2 = StubPackage.new
+    pack2.pointer = :bar
+    pack2.ikscd = "064"
+    pack2.ikscat = "B"
+    pack2.size = "200 Kapseln"
+    pack2.price_exfactory = 43.21
+    pack2.price_public = 87.65
+    seq = StubSequence.new
+    seq.packages = {"032"	=>	pack1, "064" => pack2}
+    seq.galenic_form = @galform
+    seq.seqnr = "01"
+    seq.name = "Ponstan, Tabletten"
+    seq.dose = StubDose.new(150, "mg")
+    seq.active_agents = [:foo, :bar, :baz]
+    seq.atc_class = @atc_class
+    reg = StubRegistration.new
+    reg.sequences = {"01" => seq}
+    reg.iksnr = "98765"
+    reg.indication = @indication
+    reg.export_flag = "Export"
+    reg.company = StubCompany.new("Pfizer", "www.pfizer.ch")
+    log = StubLogGroup.new
+    pointer = StubPointer.new
+    pointer.reg = reg
+    flags = [:productname, :address]
+    log.change_flags = {pointer => flags, nil => [:sl_entry]}
+    pack3 = StubPackage.new
+    pack3.ikscd = "007"
+    pack3.ikscat = "C"
+    pack3.size = "7 cl"
+    pack3.price_exfactory = 7.00
+    pack3.price_public = 70.00
+    pack4 = StubPackage.new
+    seq2 = StubSequence.new
+    seq2.packages = {"007"	=>	pack3, "008" => pack4}
+    seq2.galenic_form = @galform
+    seq2.seqnr = "02"
+    seq2.name = "Vodka Martini Dry, shaken - not stirred"
+    seq2.dose = StubDose.new(7, "cl")
+    seq2.active_agents = ["Vodka", "Vermouth", "Lemon Zest"]
+    seq2.atc_class = @atc_class
+    reg2 = StubRegistration.new
+    reg2.sequences = {"02" => seq2}
+    reg2.iksnr = "12007"
+    reg2.indication = @indication
+    reg2.export_flag = nil
+    reg2.company = StubCompany.new("Her Majesty's Secret Service", nil)
+    bsv = StubLogGroup.new
+    bsv_pointer = StubPointer.new
+    pack3.pointer = bsv_pointer
+    bsv_pointer.reg = reg2
+    flags = [:price]
+    bsv.change_flags = {bsv_pointer => flags}
+    @app.log_groups = {
+      swissmedic: log,
+      bsv_sl: bsv
+    }
+    rows = @plugin.export_registrations
+    assert_equal(3, rows.size)
+    expected = [
+      ["3,4", "98765", "032", "01", "Ponstan, Tabletten", nil, "Placebo",
+        "Export", 150, "mg", "A", 3, "Pfizer", "100 Tabletten", "Tabletten",
+        nil, 12.34, 56.78, nil, "www.pfizer.ch", nil, "A01BC23", nil, nil, "keine"],
+      ["3,4", "98765", "064", "01", "Ponstan, Tabletten", nil, "Placebo",
+        "Export", 150, "mg", "B", 3, "Pfizer", "200 Kapseln", "Tabletten",
+        nil, 43.21, 87.65, nil, "www.pfizer.ch", nil, "A01BC23", nil, nil, "keine"],
+      ["11", "12007", "007", "02", "Vodka Martini Dry, shaken - not stirred",
+        nil, "Placebo", "", 7, "cl", "C", 3, "Her Majesty's Secret Service",
+        "7 cl", "Tabletten", nil, 7.00, 70.00, nil, nil, nil, "A01BC23", nil, nil, "keine"]
+    ].sort
+    assert_equal(expected.sort, rows.sort)
+  end
+
   def test_export_xls
     pack1 = StubPackage.new
     pack1.pointer = :foo

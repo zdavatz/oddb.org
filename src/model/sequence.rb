@@ -187,13 +187,26 @@ module ODDB
       div
     end
 
+    # Den Pointer gleich setzen, nicht dem Aufrufer ueberlassen. Der
+    # Swissmedic-Import rief danach `fix_pointers`, der BAG-FHIR-Import
+    # (`bsv_fhir.rb`, deferred_packages) nicht - so entstanden 38 Packungen
+    # ohne Pointer, fast alle `001` neuer Einzelpackungs-Registrierungen.
+    # Am 02.12.2026 bekam eine davon (68577/01/001, Qalsody) ihren ersten
+    # SL-Preis; `flag_change(pack.pointer, :sl_entry)` legte `nil` als
+    # Schluessel in die change_flags, und `OuwerkerkPlugin` starb an
+    # `nil.parent` - der Med-Drugs-Export fiel aus.
+    #
+    # Und `pkg` liefert jetzt auch die schon vorhandene Packung zurueck;
+    # vorher kam dann nil, weil `pkg` nur im `unless`-Zweig gesetzt wurde.
     def create_package(ikscd)
       ikscd = sprintf("%03d", ikscd.to_i)
-      unless @packages.include?(ikscd)
-        pkg = ODDB::Package.new(ikscd)
-        pkg.sequence = self
-        @packages.store(ikscd, pkg)
+      if (pkg = @packages[ikscd])
+        return pkg
       end
+      pkg = ODDB::Package.new(ikscd)
+      pkg.sequence = self
+      pkg.pointer = @pointer + [:package, ikscd] if @pointer
+      @packages.store(ikscd, pkg)
       pkg
     end
 

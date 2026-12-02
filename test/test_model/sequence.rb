@@ -439,6 +439,24 @@ class TestSequence < Minitest::Test
     assert_equal(package, @seq.package("032"))
   end
 
+  # Der BAG-FHIR-Import rief nach create_package nie fix_pointers - am
+  # 02.12.2026 standen 38 Packungen ohne Pointer in der Datenbank, und eine
+  # davon riss den Med-Drugs-Export ab. create_package setzt ihn jetzt selbst.
+  def test_create_package_sets_the_pointer
+    @seq.packages = {}
+    @seq.pointer = ODDB::Persistence::Pointer.new([:registration, "68577"], [:sequence, "01"])
+    package = @seq.create_package("001")
+    assert_equal(@seq.pointer + [:package, "001"], package.pointer)
+  end
+
+  # Und eine schon vorhandene Packung kommt zurueck statt nil - vorher wurde
+  # `pkg` nur im Zweig fuer neue Packungen gesetzt.
+  def test_create_package_returns_an_existing_package
+    @seq.packages = {}
+    first = @seq.create_package("001")
+    assert_same(first, @seq.create_package("001"))
+  end
+
   def test_delete_composition
     @seq.compositions.push flexmock(oid: 3)
     @seq.delete_composition 3

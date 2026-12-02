@@ -1,0 +1,136 @@
+#!/usr/local/bin/ruby
+# Gibt Packungen ohne Pointer ihren Pointer und haengt einen `nil`-Schluessel
+# in den change_flags des aktuellen BSV-Logs um.
+#
+#   bundle exec ruby jobs/repair_package_pointers            # nur melden
+#   bundle exec ruby jobs/repair_package_pointers --apply
+#   bundle exec ruby jobs/repair_package_pointers --apply --nil-key-to=68577/01/001
+#
+# Sequence#create_package legte eine Package.new ohne Pointer an. Der
+# Swissmedic-Import rief danach `seq.fix_pointers`, der BAG-FHIR-Import
+# (bsv_fhir.rb, deferred_packages) nicht. Gemessen am 02.12.2026: 38 von
+# 20486 Packungen ohne Pointer, Registrierung und Sequenz jeweils mit,
+# fast alle `001` neuer Einzelpackungs-Registrierungen.
+#
+# Folge am selben Tag: 68577/01/001 (Qalsody) bekam ihren ersten SL-Preis
+# (18726.60), `fix_flags_with_rss_logic_for` rief
+# `flag_change(pack.pointer, :sl_entry)`, und `nil => [:sl_entry]` landete
+# in den change_flags. OuwerkerkPlugin starb an `nil.parent`, der
+# Med-Drugs-Export fiel aus.
+#
+# Die Reparatur ist Package#fix_pointers - genau die Methode, die der
+# Swissmedic-Import schon immer nimmt: Pointer aus Sequenz und ikscd, dazu
+# sl_entry und parts, dann odba_store.
+#
+# Den nil-Schluessel haengt der Job nur um, wenn die Zuordnung eindeutig
+# ist: genau ein nil-Schluessel im Log, und genau eine der reparierten
+# Packungen hat einen einzigen Preis (also keinen Vorgaenger) aus diesem
+# Monat mit Herkunft :sl - das ist die Bedingung, unter der
+# fix_flags_with_rss_logic_for :sl_entry setzt. Sonst wird nur gemeldet.
+
+$: << File.expand_path("../src", File.dirname(__FILE__))
+$: << File.expand_path("..", File.dirname(__FILE__))
+
+require "util/job"
+
+module ODDB
+  module Util
+    Job.run do |app|
+      apply = ARGV.include?("--apply")
+      start = Time.now
+      ohne = []
+      app.registrations.each_value { |reg|
+        begin
+          reg.sequences.each_value { |seq|
+            seq.packages.each_value { |pack|
+              ohne << pack if pack && pack.pointer.nil?
+            }
+          }
+        rescue => error
+          warn "#{reg.iksnr}: #{error.class} #{error.message}"
+        end
+      }
+      puts "Packungen ohne Pointer: #{ohne.size} (#{(Time.now - start).round} s)"
+
+      # Welche davon haben ihren ersten SL-Preis in diesem Monat?
+      monat = Date.today
+      erster_sl = ohne.select { |pack|
+        preise = begin
+          pack.prices[:public] || []
+        rescue
+          []
+        end
+        p0 = preise.first
+        preise.size == 1 && p0 && p0.authority == :sl && p0.valid_from &&
+          p0.valid_from.year == monat.year && p0.valid_from.month == monat.month
+      }
+      ohne.each { |pack|
+        seq = pack.sequence
+        reg = seq&.registration
+        marke = erster_sl.include?(pack) ? "  <- erster SL-Preis diesen Monat" : ""
+        puts format("  %s/%s/%s  %s%s", reg&.iksnr, seq&.seqnr, pack.ikscd,
+          (reg&.name_base.to_s[0, 30]), marke)
+      }
+
+      log = app.log_group(:bsv_sl)&.latest
+      nil_flags = log ? log.change_flags.select { |ptr, _| ptr.nil? } : {}
+      puts "nil-Schluessel im BSV-Log #{log&.date}: #{nil_flags.size}"
+
+      unless apply
+        puts "\nohne --apply nichts geaendert"
+        exit 1 unless ohne.empty? && nil_flags.empty?
+        next
+      end
+
+      # Je Packung einzeln, und fix_pointers darf scheitern: am 02.12.2026
+      # zeigte bei einer der 38 `@parts` auf ein PatinfoDocument - eine
+      # vertauschte Referenz -, und `@parts.each` riss den ganzen Lauf ab.
+      # Dann wird nur der Pointer gesetzt; die Teile gehoeren in eine eigene
+      # Reparatur (Skill odba-data-repair) und werden hier gemeldet.
+      repariert = 0
+      teile_kaputt = []
+      ohne.each { |pack|
+        begin
+          pack.fix_pointers
+        rescue SignalException, Interrupt, SystemExit
+          raise
+        rescue => error
+          pack.pointer = pack.sequence.pointer + [:package, pack.ikscd]
+          pack.odba_store
+          teile_kaputt << [pack.sequence.registration.iksnr, pack.sequence.seqnr,
+            pack.ikscd, "#{error.class}: #{error.message[0, 80]}"]
+        end
+        repariert += 1
+      }
+      puts "\n#{repariert} Packungen repariert"
+      teile_kaputt.each { |i, s, p, e| puts "  #{i}/#{s}/#{p}: nur Pointer gesetzt, @parts kaputt (#{e})" }
+
+      # Ausdrueckliches Ziel fuer den nil-Schluessel. Noetig, weil ein
+      # abgebrochener Lauf die betroffene Packung schon repariert haben kann
+      # - dann steht sie nicht mehr in `ohne`, und die Erkennung oben findet
+      # sie nicht.
+      if (arg = ARGV.find { |a| a.start_with?("--nil-key-to=") })
+        iksnr, seqnr, ikscd = arg.split("=", 2).last.split("/")
+        pack = app.registration(iksnr)&.sequence(seqnr)&.package(ikscd)
+        abort "Packung #{iksnr}/#{seqnr}/#{ikscd} nicht gefunden" unless pack
+        abort "Packung #{iksnr}/#{seqnr}/#{ikscd} hat noch keinen Pointer" unless pack.pointer
+        erster_sl = [pack]
+      end
+
+      if nil_flags.size == 1 && erster_sl.size == 1
+        ziel = erster_sl.first.pointer
+        flags = log.change_flags.delete(nil)
+        log.change_flags[ziel] = ((log.change_flags[ziel] || []) + flags).uniq
+        # Erst die Liste, dann den Halter - eine frische Struktur im Ivar ist
+        # ein eigenes ODBA-Objekt (CLAUDE.md).
+        log.change_flags.odba_store if log.change_flags.respond_to?(:odba_store)
+        log.odba_store
+        puts "nil => #{flags.inspect} umgehaengt auf #{ziel}"
+      elsif !nil_flags.empty?
+        puts "nil-Schluessel NICHT umgehaengt: #{nil_flags.size} nil-Schluessel, " \
+          "#{erster_sl.size} Kandidaten - Zuordnung nicht eindeutig"
+      end
+      puts "nachlesen bitte in einem frischen Prozess"
+    end
+  end
+end

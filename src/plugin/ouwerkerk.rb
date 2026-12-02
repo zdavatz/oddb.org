@@ -105,7 +105,16 @@ module ODDB
       pointer_table = {}
       reg_flags = {}
       pac_flags = {}
+      @skipped_pointers = []
       registrations.each { |pointer, flags|
+        # Dieselbe Absicherung wie bei den Packungen unten: ein Schluessel,
+        # der sich nicht aufloesen laesst, endete spaeter in `nil.resolve`.
+        unless pointer.respond_to?(:resolve)
+          @skipped_pointers << [pointer.inspect[0, 80], flags]
+          LogFile.append("oddb/debug",
+            " OuwerkerkPlugin: uebersprungen #{pointer.inspect[0, 80]} => #{flags.inspect}", Time.now)
+          next
+        end
         key = pointer.to_s
         pointer_table.store(key, pointer)
         if flags.empty?
@@ -113,11 +122,26 @@ module ODDB
         end
         reg_flags.store(key, flags)
       }
+      # Ein einziger kaputter Schluessel riss am 02.12.2026 den ganzen
+      # Med-Drugs-Export ab: `nil => [:sl_entry]` aus einer Packung ohne
+      # Pointer, und `pointer.parent.parent` starb an `nil.parent`. Ein
+      # Schluessel, der nicht auf eine Packung zeigt, wird jetzt
+      # uebersprungen und gemeldet - der Rest des Exports geht hinaus.
       packages.each { |pointer, flags|
-        ptr = pointer.parent.parent
-        key = ptr.to_s
+        reg_ptr = begin
+          pointer.respond_to?(:parent) && pointer.parent&.parent
+        rescue
+          nil
+        end
+        unless reg_ptr
+          @skipped_pointers << [pointer.inspect[0, 80], flags]
+          LogFile.append("oddb/debug",
+            " OuwerkerkPlugin: uebersprungen #{pointer.inspect[0, 80]} => #{flags.inspect}", Time.now)
+          next
+        end
+        key = reg_ptr.to_s
         reg_flags[key] ||= []
-        pointer_table.store(key, ptr)
+        pointer_table.store(key, reg_ptr)
         pac_flags.store(pointer.to_s, flags)
       }
 
