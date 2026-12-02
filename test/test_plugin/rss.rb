@@ -202,9 +202,16 @@ module ODDB
         datei = File.join(json_dir, "news-#{type}.json")
         assert(File.exist?(datei), "Fixture fehlt: #{datei}")
         @news[type] = JSON.parse(File.read(datei))
+        uuid = ODDB::RssPlugin::NEWS_CATEGORIES[type][:uuid]
         ODDB::RssPlugin::RSS_URLS.each_key { |lang|
-          url = @plugin.send(:news_url, ODDB::RssPlugin::NEWS_CATEGORIES[type], lang.to_s, 0)
-          @plugin.should_receive(:fetch_with_http).with(url).and_return(File.read(datei))
+          # Zwei Abrufe je Sprache: resolve_category fragt mit `limit=1`, ob
+          # die UUID ueberhaupt noch etwas hergibt (seit 02.12.2026, als
+          # Swissmedic die HPC-Kategorie entfernt hat), dann holt
+          # swissmedic_entries_of die Seite.
+          [1, ODDB::RssPlugin::NEWS_PAGE_LIMIT].each { |limit|
+            url = @plugin.send(:news_url, uuid, lang.to_s, 0, limit)
+            @plugin.should_receive(:fetch_with_http).with(url).and_return(File.read(datei))
+          }
         }
       }
       # Jede Detailseite, die news_entry anfaesst, auf eine Fixture legen -
@@ -256,6 +263,36 @@ module ODDB
     def test_swissmedic_entries_of__without_a_category
       @plugin.should_receive(:fetch_with_http).never
       assert_empty(@plugin.send(:swissmedic_entries_of, :gibt_es_nicht))
+    end
+
+    # Am 02.12.2026 gab die HPC-UUID 0 Eintraege, weil Swissmedic die
+    # Kategorie entfernt hatte. Legt Swissmedic sie unter neuer UUID wieder
+    # an, soll der Lauf sie am **Namen** finden, ohne Codeaenderung.
+    def test_resolve_category_finds_a_new_uuid_by_name
+      alt = ODDB::RssPlugin::NEWS_CATEGORIES[:hpc][:uuid]
+      neu = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+      leer = {"results" => [], "metadata" => {"total" => 0}}.to_json
+      katalog = {"results" => [{"categories" => [{"name" => "DHPC/HPC", "uuid" => neu}]}],
+                 "metadata" => {"total" => 1}}.to_json
+      @plugin.should_receive(:fetch_with_http)
+        .with(@plugin.send(:news_url, alt, "de", 0, 1)).and_return(leer)
+      @plugin.should_receive(:fetch_with_http)
+        .with(@plugin.send(:news_url, nil, "de", 0)).and_return(katalog)
+      assert_equal(neu, @plugin.send(:resolve_category, :hpc, "de"))
+    end
+
+    # Gibt es auch den Namen nicht, bleibt es bei der bekannten UUID - und
+    # das Ergebnis ist leer, worauf update_swissmedic_feed wirft.
+    def test_resolve_category_keeps_the_known_uuid_when_the_name_is_gone
+      alt = ODDB::RssPlugin::NEWS_CATEGORIES[:hpc][:uuid]
+      leer = {"results" => [], "metadata" => {"total" => 0}}.to_json
+      ohne = {"results" => [{"categories" => [{"name" => "Chargenrückrufe", "uuid" => "x"}]}],
+              "metadata" => {"total" => 1}}.to_json
+      @plugin.should_receive(:fetch_with_http)
+        .with(@plugin.send(:news_url, alt, "de", 0, 1)).and_return(leer)
+      @plugin.should_receive(:fetch_with_http)
+        .with(@plugin.send(:news_url, nil, "de", 0)).and_return(ohne)
+      assert_equal(alt, @plugin.send(:resolve_category, :hpc, "de"))
     end
 
     # Hier stand ein `while true`, dessen Abbruch an einem Text auf der

@@ -55,13 +55,24 @@ module ODDB
     # Komponente `news-overview` nachlaedt.
     #
     # Die UUIDs stehen in den props der jeweiligen Seite und sind
-    # sprachunabhaengig (die Sprache waehlt der `lang`-Parameter). Aendert
-    # Swissmedic eine, kommen 0 Eintraege - und `update_swissmedic_feed`
-    # sagt es, statt den Feed still einfrieren zu lassen.
+    # sprachunabhaengig (die Sprache waehlt der `lang`-Parameter).
+    #
+    # **Sie sind aber nicht bestaendig.** Am 02.12.2026, einen Tag nach dem
+    # Umbau, gab `d5a4246e-...` ("DHPC/HPC") 0 Eintraege bei `total: 0`: die
+    # Kategorie existierte nicht mehr, die Seite dazu antwortete in allen
+    # drei Sprachen 404 (Archivseite inklusive), und im ganzen
+    # Nachrichtenbestand (719 Eintraege) standen nur noch die
+    # **tiermedizinischen** HPC unter `Tierarzneimittel`. `Chargenrueckrufe`
+    # behielt seine UUID und lief weiter. Deshalb steht hier neben der UUID
+    # der **Name**: findet die UUID nichts, sucht `resolve_category` die
+    # Kategorie beim Namen (siehe `news_categories_by_name`) und nimmt die
+    # neue UUID, sobald Swissmedic die Kategorie wieder anlegt - ohne
+    # Codeaenderung. Gibt es auch den Namen nicht, wirft
+    # `update_swissmedic_feed` und nennt die Kategorien, die es gibt.
     NEWS_API = "#{SWISSMEDIC_HOST}/.rest/news/v1"
     NEWS_CATEGORIES = {
-      hpc: "d5a4246e-a362-48e6-acb1-4fe10c2b560a",      # "DHPC/HPC"
-      recall: "b7456a07-1cd1-4387-b39c-7cde82a2ab0d"    # "Chargenrueckrufe"
+      hpc: {uuid: "d5a4246e-a362-48e6-acb1-4fe10c2b560a", name: "DHPC/HPC"},
+      recall: {uuid: "b7456a07-1cd1-4387-b39c-7cde82a2ab0d", name: "Chargenrückrufe"}
     }
     NEWS_PAGE_LIMIT = 100
     # Obergrenze, und zwar ausdruecklich: hier stand bis zum 01.12.2026 ein
@@ -114,11 +125,46 @@ module ODDB
       description
     end
 
-    # Die Adresse eines Abrufs der Nachrichten-API.
+    # Die Adresse eines Abrufs der Nachrichten-API. Ohne `uuid` ungefiltert -
+    # so kommt man an die Kategorien, die es gerade gibt.
     def news_url(uuid, lang, offset, limit = NEWS_PAGE_LIMIT)
-      query = URI.encode_www_form([["lang", lang], ["limit", limit],
-        ["offset", offset], ["categories", uuid]])
-      "#{NEWS_API}?#{query}"
+      felder = [["lang", lang], ["limit", limit], ["offset", offset]]
+      felder << ["categories", uuid] if uuid
+      "#{NEWS_API}?#{URI.encode_www_form(felder)}"
+    end
+
+    # Name -> UUID aller Kategorien, die die API gerade kennt. Einen
+    # Endpunkt dafuer gibt es nicht, aber jeder Treffer nennt seine
+    # Kategorien, also baut ein ungefilterter Abruf die Liste. Eine Seite
+    # genuegt dafuer in der Praxis; sie deckte am 02.12.2026 18 Kategorien ab.
+    def news_categories_by_name(lang = "de")
+      @news_categories_by_name ||= begin
+        answer = JSON.parse(fetch_with_http(news_url(nil, lang, 0)))
+        (answer["results"] || []).each_with_object({}) { |result, map|
+          (result["categories"] || []).each { |category|
+            map[category["name"]] = category["uuid"]
+          }
+        }
+      end
+    end
+
+    # Die UUID, mit der abgefragt wird. Normalfall: die aus
+    # NEWS_CATEGORIES. Gibt die nichts her, wird die Kategorie beim Namen
+    # gesucht - so faengt der Lauf einen UUID-Wechsel von selbst auf.
+    def resolve_category(type, lang)
+      kategorie = NEWS_CATEGORIES[type]
+      return nil unless kategorie
+      uuid = kategorie[:uuid]
+      probe = JSON.parse(fetch_with_http(news_url(uuid, lang, 0, 1)))
+      return uuid if probe.dig("metadata", "total").to_i > 0
+      gefunden = news_categories_by_name(lang)[kategorie[:name]]
+      if gefunden && gefunden != uuid
+        LogFile.append("oddb/debug",
+          " resolve_category #{type}: #{kategorie[:name]} hat jetzt die UUID " \
+          "#{gefunden} statt #{uuid} - NEWS_CATEGORIES nachziehen", Time.now.utc)
+        return gefunden
+      end
+      uuid
     end
 
     # Einen API-Treffer in die Form bringen, die View::Rss::Swissmedic
@@ -166,11 +212,11 @@ module ODDB
     # NEWS_MAX_PAGES als harter Obergrenze.
     def swissmedic_entries_of(type)
       entries = Hash.new { |h, k| h[k] = [] }
-      uuid = NEWS_CATEGORIES[type]
-      return entries unless uuid
+      return entries unless NEWS_CATEGORIES[type]
       LookandfeelBase::DICTIONARIES.each_key do |lang|
         @lang = lang # current_lang
         count = (lang == "de")
+        uuid = resolve_category(type, lang)
         offset = 0
         pages = 0
         loop do
@@ -232,9 +278,18 @@ module ODDB
         # (teaserlist.content.paging-N.html) existiert nicht mehr, und ein
         # Abruf vom Server bringt keine Eintraege. Solange das so ist, muss
         # der Lauf es sagen.
-        raise "#{@name}: #{news_url(NEWS_CATEGORIES[type], "de", 0)} " \
-          "abgefragt, aber 0 Eintraege erhalten. Hat Swissmedic die Kategorie-UUID " \
-          "geaendert? Sie steht im JSON-Block von #{RSS_URLS[:de][type][:human]}."
+        kategorie = NEWS_CATEGORIES[type]
+        vorhanden = begin
+          news_categories_by_name("de").keys.sort
+        rescue
+          ["(nicht abfragbar)"]
+        end
+        raise "#{@name}: 0 Eintraege fuer die Kategorie #{kategorie[:name].inspect} " \
+          "(#{kategorie[:uuid]}). Die API kennt derzeit: #{vorhanden.join(", ")}. " \
+          "Heisst die Kategorie jetzt anders, gehoert der neue Name in " \
+          "NEWS_CATEGORIES; ist sie ganz weg, hat Swissmedic die Rubrik " \
+          "entfernt - am 02.12.2026 war genau das der Fall, die Seite " \
+          "#{RSS_URLS[:de][type][:human]} antwortete 404."
       end
       unless entries.empty?
         previous_update = @app.rss_updates[@name]
