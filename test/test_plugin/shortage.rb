@@ -139,7 +139,9 @@ module ODDB
       # traegt. Hier wird der Resolver gestubt - dass er den richtigen
       # Verweis findet, prueft test_plugin/swissmedic_xlsx.rb gegen die
       # Fixture html/verzeichnisse-humanarzneimittel.html.
-      @nomarketing_url = "https://www.swissmedic.ch/dam/jcr:testknoten/liste-meldungen-11-vam_de_fr.0123456789abcdef.xlsx"
+      # Mit `%20` wie die echte Adresse seit 02.12.2026 - interpoliert in einen
+      # Formatstring, liess genau das sprintf an "%20V" scheitern.
+      @nomarketing_url = "https://www.swissmedic.ch/dam/jcr:testknoten/11%20VAM%20Liste%20Meldungen%20HAM_30112026.0123456789abcdef.xlsx"
       flexmock(ODDB::SwissmedicLists).should_receive(:download_url)
         .with(ODDB::SwissmedicLists::ART11_VAM).and_return(@nomarketing_url)
       @agent = flexmock("agent", Mechanize.new)

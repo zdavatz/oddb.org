@@ -56,12 +56,27 @@ module ODDB
     # damit `erweiterte-arzneimittelliste-ham_de_fr` nicht auch die
     # datierte Fassung `erweiterte-arzneimittelliste-ham-oind-29022024_de_fr`
     # trifft - die steht auf derselben Seite.
-    PACKAGES = /\/zugelassene-packungen-ham_de_fr\./
-    PREPARATIONS = /\/erweiterte-arzneimittelliste-ham_de_fr\./
-    COMARKETING = /\/co-marketing-nachbasis-ham_de_fr\./
+    #
+    # **Die Muster pruefen Woerter, keine Schreibweise.** Am 01.12.2026
+    # hiessen die Dateien `zugelassene-packungen-ham_de_fr.<hash>.xlsx`, am
+    # Nachmittag des 02.12.2026 `Zugelassene_Packungen%20HAM_30112026.<hash>.xlsx`
+    # - alle vier auf einmal, und der Lieferengpass-Lauf um 15:52 starb mit
+    # NotFound. Die Knoten-IDs (`/dam/jcr:<uuid>`) blieben dabei gleich;
+    # umbenannt wurde nur der Dateiname. Deshalb vergleicht `normalize` den
+    # Namen URL-dekodiert, klein und mit `-`, `_`, `%20` und Leerzeichen als
+    # einem Trenner, und die Muster unten stehen gegen diese Form - beide
+    # Schreibweisen treffen, und ein Datum im Namen stoert nicht.
+    #
+    # Vorsicht bei den Nachbarn auf derselben Seite: `zugelassene
+    # arzneimittel ham` ist nicht die Packungsliste, und neben `erweiterte
+    # arzneimittelliste ham ind` steht `... ham oind` (ohne Indikation).
+    PACKAGES = /\Azugelassene packungen ham\b/
+    PREPARATIONS = /\Aerweiterte arzneimittelliste ham\b(?!.*\boind\b)/
+    COMARKETING = /\Aco marketing nachbasis ham\b/
     # Die Meldungen nach Art. 11 VAM (Nicht-Inverkehrbringen und
-    # Vertriebsunterbruch), monatlich nachgefuehrt.
-    ART11_VAM = /\/liste-meldungen-11-vam_de_fr\./
+    # Vertriebsunterbruch), monatlich nachgefuehrt. Einmal "liste meldungen
+    # 11 vam", einmal "11 vam liste meldungen" - die Reihenfolge wechselte.
+    ART11_VAM = /\b11 vam\b.*\bmeldungen\b|\bmeldungen\b.*\b11 vam\b/
 
     class NotFound < RuntimeError; end
 
@@ -85,9 +100,22 @@ module ODDB
     end
 
     # Die absolute Adresse des Downloads, dessen href auf `pattern` passt.
+    # Der Dateiname eines Verweises in der Form, gegen die die Muster
+    # stehen: `Zugelassene_Packungen%20HAM_30112026.08a7....xlsx` wird zu
+    # `zugelassene packungen ham 30112026.08a7....xlsx`.
+    def self.normalize(href)
+      name = File.basename(href.to_s.split("?").first.to_s)
+      name = begin
+        URI.decode_www_form_component(name)
+      rescue ArgumentError
+        name
+      end
+      name.downcase.gsub(/[-_\s]+/, " ")
+    end
+
     def self.download_url(pattern, path = HUMAN)
       hrefs = page(path).xpath("//a[@href]").collect { |a| a["href"] }.uniq
-      found = hrefs.find { |href| pattern.match(href) }
+      found = hrefs.find { |href| href.include?(".xlsx") && pattern.match(normalize(href)) }
       unless found
         kandidaten = hrefs.grep(/\.xlsx/).collect { |h| File.basename(h) }
         raise NotFound, "kein Verweis auf #{pattern.inspect} unter #{BASE_URL + path}; " \
