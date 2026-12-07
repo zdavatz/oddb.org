@@ -41,6 +41,7 @@
 # gehoeren nachgeprueft.
 
 require "open-uri"
+require "net/http"
 require "nokogiri"
 require "util/logfile"
 
@@ -78,6 +79,29 @@ module ODDB
     # 11 vam", einmal "11 vam liste meldungen" - die Reihenfolge wechselte.
     ART11_VAM = /\b11 vam\b.*\bmeldungen\b|\bmeldungen\b.*\b11 vam\b/
 
+    # **Die stabilen Adressen, von Swissmedic zugesagt.** Am 07.12.2026
+    # schrieb Stefania Camerata (Fall 79930): "Die jcr:<UUID> sollte auch
+    # Bestand haben, wenn ein Webredaktor im Asset Manager den Ordnerpfad
+    # oder den Dateinamen aendert." Das deckt sich mit der Beobachtung vom
+    # 03.12.2026, als alle vier Dateien umbenannt wurden und die Knoten-IDs
+    # blieben. Deshalb geht `download_url` zuerst hierhin und sucht die
+    # Uebersichtsseite nur noch als Rueckfall ab.
+    #
+    # Swissmedic nannte daneben Pfad-Adressen
+    # (`/dam/swissmedic/de/dokumente/internetlisten/zugelassene_packungen_ham.xlsx`),
+    # die dieselben Bytes liefern. Genommen wird die Knoten-Adresse, weil
+    # genau sie zugesagt ist; ein Pfad haengt am Ordner und am Namen.
+    #
+    # ART11_VAM nannte die Mail nicht. Der Knoten ist seit dem 01.12.2026
+    # derselbe geblieben, auch ueber die Umbenennung vom 02.12.2026; die
+    # Nachfrage dazu laeuft (Entwurf vom 08.12.2026 an Fall 79930).
+    STABLE = {
+      PACKAGES => "#{BASE_URL}/dam/jcr:4ae7cc38-8e86-46e8-9b6f-fd43f9b29f50",
+      PREPARATIONS => "#{BASE_URL}/dam/jcr:8a79b49d-be31-4638-86af-939d4d135ba0",
+      COMARKETING => "#{BASE_URL}/dam/jcr:6ce9af31-251c-42cd-8f42-e70882e58db4",
+      ART11_VAM => "#{BASE_URL}/dam/jcr:d3075d52-a130-42a8-bd8f-e4f7c6e25bc3"
+    }.freeze
+
     class NotFound < RuntimeError; end
 
     def self.log(msg)
@@ -97,6 +121,27 @@ module ODDB
 
     def self.forget
       @pages = nil
+      @available = nil
+    end
+
+    # Antwortet die Adresse mit einer Tabelle? Ein HEAD genuegt: am
+    # 08.12.2026 gab ein gueltiger Knoten `200` mit
+    # `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`,
+    # ein unbekannter `404` mit `text/html`, beides ohne Weiterleitung. Das
+    # Ergebnis gilt fuer den ganzen Prozess. Ein Netzfehler heisst "nicht
+    # verfuegbar" und fuehrt zum Rueckfall, nicht zum Abbruch.
+    def self.available?(url)
+      @available ||= {}
+      return @available[url] if @available.key?(url)
+      @available[url] = begin
+        uri = URI(url)
+        antwort = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
+          open_timeout: 20, read_timeout: 30) { |http| http.head(uri.request_uri) }
+        antwort.is_a?(Net::HTTPSuccess) && antwort["content-type"].to_s.include?("spreadsheetml")
+      rescue StandardError => error
+        log "available? #{url}: #{error.class} #{error.message}"
+        false
+      end
     end
 
     # Die absolute Adresse des Downloads, dessen href auf `pattern` passt.
@@ -113,7 +158,13 @@ module ODDB
       name.downcase.gsub(/[-_\s]+/, " ")
     end
 
+    # Die Adresse der Liste: die stabile, wenn sie antwortet, sonst die,
+    # die auf der Uebersichtsseite unter dem passenden Dateinamen steht.
     def self.download_url(pattern, path = HUMAN)
+      if (stable = STABLE[pattern])
+        return stable if available?(stable)
+        log "stabile Adresse #{stable} antwortet nicht mit einer Tabelle - suche auf #{path}"
+      end
       hrefs = page(path).xpath("//a[@href]").collect { |a| a["href"] }.uniq
       found = hrefs.find { |href| href.include?(".xlsx") && pattern.match(normalize(href)) }
       unless found

@@ -4,6 +4,7 @@ $: << File.expand_path("..", File.dirname(__FILE__))
 $: << File.expand_path("../../src", File.dirname(__FILE__))
 
 require "minitest/autorun"
+require "minitest/mock"
 require "util/swissmedic_lists"
 
 # Swissmedic hat die Dateinamen der Listen innert zwei Tagen zweimal
@@ -60,6 +61,36 @@ class TestSwissmedicLists < Minitest::Test
       assert_includes(zweiter.first, neu)
     }
   }
+
+  # Swissmedic sagte am 07.12.2026 zu, dass die Knoten-Adresse
+  # `/dam/jcr:<uuid>` Bestand hat, auch wenn Ordner oder Dateiname wechseln.
+  # Antwortet sie, wird die Uebersichtsseite gar nicht erst geladen.
+  def test_download_url_prefers_the_stable_node
+    seite = ->(*) { flunk "die Uebersichtsseite darf nicht geladen werden" }
+    M.stub(:available?, true) {
+      M.stub(:page, seite) {
+        assert_equal(M::STABLE[M::PACKAGES], M.download_url(M::PACKAGES))
+      }
+    }
+  end
+
+  # Antwortet sie nicht, sucht der Resolver wie bisher auf der Seite.
+  def test_download_url_falls_back_to_the_page
+    html = Nokogiri::HTML(%(<a href="/dam/jcr:neu/Zugelassene_Packungen%20HAM_31122026.abc.xlsx">x</a>))
+    M.stub(:available?, false) {
+      M.stub(:page, html) {
+        assert_equal("#{M::BASE_URL}/dam/jcr:neu/Zugelassene_Packungen%20HAM_31122026.abc.xlsx",
+          M.download_url(M::PACKAGES))
+      }
+    }
+  end
+
+  def test_every_pattern_has_a_stable_node
+    [M::PACKAGES, M::PREPARATIONS, M::COMARKETING, M::ART11_VAM].each { |pattern|
+      assert_match(%r{\A#{Regexp.escape(M::BASE_URL)}/dam/jcr:\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z},
+        M::STABLE[pattern], pattern.inspect)
+    }
+  end
 
   # Die Arzneimittelliste ohne Indikation steht direkt daneben und darf
   # nicht als Praeparateliste gelesen werden.

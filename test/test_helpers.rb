@@ -223,6 +223,11 @@ def mock_downloads
   # Die Adresse der Fixture-Datei entscheidet, welche xlsx-Adressen der
   # Resolver zurueckgibt - deshalb ein Muster auf /dam/jcr: statt vier
   # festgeschriebener Adressen mit ihren Hashes.
+  # Seit 08.12.2026 fragt SwissmedicLists zuerst die stabilen Knoten-Adressen
+  # mit HEAD ab. Hier antworten sie mit 404, damit diese Tests weiter den
+  # Rueckfall ueber die Fixture-Seite pruefen; den direkten Weg prueft
+  # test/test_util/swissmedic_lists.rb.
+  stub_request(:head, %r{https://www\.swissmedic\.ch/dam/jcr:[0-9a-f-]+\z}).to_return(status: 404)
   stub_request(:any, /https:\/\/www\.swissmedic\.ch\/dam\/jcr:.*\.xlsx/)
     .to_return(body: File.read(File.join(Dir.pwd, "test", "data", "xlsx/Erweiterte_Arzneimittelliste_HAM_31012019.xlsx")))
   {ODDB::SwissmedicLists::BASE_URL + ODDB::SwissmedicLists::HUMAN => "html/verzeichnisse-humanarzneimittel.html",
