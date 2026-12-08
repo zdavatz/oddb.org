@@ -266,7 +266,7 @@ GEM
       rubyzip (>= 1.3.0)
     rubyntlm (0.6.5)
       base64
-    rubyzip (2.4.1)
+    rubyzip (3.7.1)
     safety_net_attestation (0.5.0)
       jwt (>= 2.0, < 4.0)
     savon (2.17.4)
@@ -286,10 +286,10 @@ GEM
       mimemagic
       rack
     securerandom (0.4.1)
-    selenium-webdriver (4.18.1)
+    selenium-webdriver (4.54.0)
       base64 (~> 0.2)
-      rexml (~> 3.2, >= 3.2.5)
-      rubyzip (>= 1.2.2, < 3.0)
+      logger (~> 1.4)
+      rubyzip (>= 1.2.2, < 4.0)
       websocket (~> 1.0)
     simple_xlsx_reader (5.1.0)
       nokogiri
@@ -362,8 +362,8 @@ GEM
     webrick (1.9.1)
     webrobots (0.1.2)
     websocket (1.2.10)
-    xsv (1.3.2)
-      rubyzip (>= 1.3, < 3)
+    xsv (1.4.1)
+      rubyzip (>= 1.3, < 4)
     ydbd-pg (0.5.9)
       pg
       ydbi (= 0.5.9)
