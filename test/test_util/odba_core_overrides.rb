@@ -4,9 +4,13 @@ $: << File.expand_path("..", File.dirname(__FILE__))
 $: << File.expand_path("../../src", File.dirname(__FILE__))
 
 require "minitest/autorun"
-require "util/odba_array_concat_patch"
+require "util/persistence"
 
-# odba 1.2.3 ueberschreibt Array#concat mit genau einem Argument. mechanize
+# odba ueberschreibt Array#concat und Hash#merge/#merge!. Bis 1.2.3 nahm
+# die Ueberschreibung genau ein Argument und keinen Block; seit 1.2.4 nicht
+# mehr. Diese Tests halten das fuer oddb.org fest (geladen ueber persistence.rb).
+#
+# Bis 1.2.3: odba ueberschrieb Array#concat mit genau einem Argument. mechanize
 # 2.14.3 ruft `@fields.concat(textareas, selects, keygens)`, und am
 # 08.12.2026 um 05:01 starb daran der Fach-/Patientinfo-Import mit
 # "wrong number of arguments (given 3, expected 1)".

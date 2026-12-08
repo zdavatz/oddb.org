@@ -6,7 +6,6 @@
 
 require "odba"
 require "util/odba_connection_patch"
-require "util/odba_array_concat_patch"
 require "util/odba_id_patch"
 require "odba/index_definition"
 require "odba/drbwrapper"
