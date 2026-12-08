@@ -4,6 +4,7 @@
 # ODDB::Persistence -- oddb.org -- 26.02.2003 -- hwyss@ywesee.com
 
 require "odba"
+require "util/odba_array_concat_patch"
 
 # Hash#key has been newly defined since Ruby 1.9 (Ruby 1.8.8)
 # Hash#index has been obsolete since Ruby 1.9
